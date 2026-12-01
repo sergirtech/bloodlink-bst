@@ -71,6 +71,10 @@ const missingFn = (error) => error && (error.code === 'PGRST202' || /could not f
 // Mode demo: si la migració 002 no està aplicada, qualsevol compte entra com el donant de demo
 export const DEMO_DONOR_ID = 'BST-84920'
 const VOLUME = { whole_blood: 450, plasma: 600, platelets: 250, tissue_marrow: null }
+// Una cita només es pot tancar el mateix dia (o després) de la data prevista
+export const isDueToday = (start) => { const end = new Date(); end.setHours(23, 59, 59, 999); return new Date(start) <= end }
+const DEMO_PROFILE = 'bst-demo-profile'
+const demoProfile = () => { try { return JSON.parse(localStorage.getItem(DEMO_PROFILE)) || {} } catch { return {} } }
 const rand = (n) => Math.floor(Math.random() * 9 * 10 ** (n - 1)) + 10 ** (n - 1)
 
 /* ───────── API (una per tipus de sessió) ───────── */
@@ -78,6 +82,7 @@ function makeApi(storageKey, detectSessionInUrl) {
   if (!CONFIGURED) return null
   const sb = createClient(URL, KEY, { auth: { storageKey, detectSessionInUrl, persistSession: true, autoRefreshToken: true } })
   const redirect = () => window.location.origin + window.location.pathname
+  const rpc = (name, args) => (DEMO_AUTH ? Promise.resolve({ error: { code: 'PGRST202', message: 'demo' } }) : sb.rpc(name, args))
 
   const demoKey = `${storageKey}-demo`
   const listeners = new Set()
@@ -127,19 +132,29 @@ function makeApi(storageKey, detectSessionInUrl) {
     /* Donant */
     getMyDonor: async () => {
       // Demo: tothom entra com el donant de demo
-      if (DEMO_AUTH) return donorFromRow(check(await sb.from('donors').select('*').eq('id', DEMO_DONOR_ID).maybeSingle()))
+      // (els canvis del perfil es guarden al navegador)
+      if (DEMO_AUTH) return { ...donorFromRow(check(await sb.from('donors').select('*').eq('id', DEMO_DONOR_ID).maybeSingle())), ...demoProfile() }
       const { data: { user } } = await sb.auth.getUser()
       if (!user) return null
       const mine = check(await sb.from('donors').select('*').eq('auth_user_id', user.id).maybeSingle())
       if (mine) return donorFromRow(mine)
       // Crea el perfil si no en té (funció ensure_my_donor); si no existeix, donant de demo
-      const r = await sb.rpc('ensure_my_donor')
+      const r = await rpc('ensure_my_donor')
       if (!r.error) return donorFromRow(r.data)
       if (!missingFn(r.error)) throw new Error(friendly(r.error.message))
       return donorFromRow(check(await sb.from('donors').select('*').eq('id', DEMO_DONOR_ID).maybeSingle()))
     },
-    updateMyDonor: async (id, patch) => donorFromRow(check(await sb.from('donors').update(donorToRow(patch)).eq('id', id).select().single())),
-    rotateMyQr: async () => check(await sb.rpc('rotate_my_qr')),
+    updateMyDonor: async (id, patch) => {
+      if (DEMO_AUTH) {
+        const keep = ['fullName', 'phone', 'birthDate', 'bloodGroup', 'postalCode', 'municipality', 'district', 'zone', 'referenceCenterCode']
+        const saved = Object.fromEntries(keep.map((k) => [k, patch[k]]))
+        saved.firstName = (saved.fullName || '').split(' ')[0]
+        localStorage.setItem(DEMO_PROFILE, JSON.stringify(saved))
+        return saved
+      }
+      return donorFromRow(check(await sb.from('donors').update(donorToRow(patch)).eq('id', id).select().single()))
+    },
+    rotateMyQr: async () => check(await rpc('rotate_my_qr')),
 
     /* Personal */
     getMyStaff: async () => {
@@ -148,7 +163,7 @@ function makeApi(storageKey, detectSessionInUrl) {
       return check(await sb.from('staff').select('*').eq('user_id', user.id).maybeSingle())
     },
     verifyQr: async (payload) => {
-      const r = await sb.rpc('verify_qr', {
+      const r = await rpc('verify_qr', {
         p_donor_id: payload.donor_id, p_token: payload.token,
         p_appointment_id: payload.appointment_id || null, p_appointment_token: payload.appointment_token || null,
       })
@@ -165,18 +180,21 @@ function makeApi(storageKey, detectSessionInUrl) {
       return { donor: donorFromRow(d), appointment: apptFromRow(a) }
     },
     checkIn: async (id) => {
-      const r = await sb.rpc('check_in_appointment', { p_id: id })
+      const r = await rpc('check_in_appointment', { p_id: id })
       if (!r.error) return apptFromRow(r.data)
       if (!missingFn(r.error)) throw new Error(friendly(r.error.message))
+      const cur = check(await sb.from('appointments').select('scheduled_start').eq('id', id).single())
+      if (!isDueToday(cur.scheduled_start)) throw new Error('La cita és d\'un altre dia: no es pot registrar l\'arribada encara.')
       return apptFromRow(check(await sb.from('appointments').update({ status: 'checked_in', checked_in_at: new Date().toISOString() })
         .eq('id', id).eq('status', 'scheduled').select().single()))
     },
     completeAppointment: async (id) => {
-      const r = await sb.rpc('complete_appointment', { p_id: id })
+      const r = await rpc('complete_appointment', { p_id: id })
       if (!r.error) return donationFromRow(r.data)
       if (!missingFn(r.error)) throw new Error(friendly(r.error.message))
       const a = check(await sb.from('appointments').select('*').eq('id', id).single())
       if (!['scheduled', 'checked_in'].includes(a.status)) throw new Error('Aquesta cita ja està tancada')
+      if (!isDueToday(a.scheduled_start)) throw new Error('La cita és d\'un altre dia: no es pot registrar la donació abans d\'hora.')
       const now = new Date()
       const row = {
         id: `DON-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}${rand(4)}`,
@@ -211,7 +229,7 @@ function makeApi(storageKey, detectSessionInUrl) {
     },
     /** Places ocupades per franja: { 'ISO': n } */
     slotUsage: async (center, from, to) => {
-      const r = await sb.rpc('slot_usage', { p_center: center, p_from: from.toISOString(), p_to: to.toISOString() })
+      const r = await rpc('slot_usage', { p_center: center, p_from: from.toISOString(), p_to: to.toISOString() })
       let rows
       if (!r.error) rows = r.data
       else if (missingFn(r.error)) {
@@ -224,7 +242,7 @@ function makeApi(storageKey, detectSessionInUrl) {
       return Object.fromEntries(rows.map((x) => [new Date(x.slot_start).toISOString(), x.booked]))
     },
     bookAppointment: async ({ donor, typeId, pointCode, start, contact, record }) => {
-      const r = await sb.rpc('book_appointment', {
+      const r = await rpc('book_appointment', {
         p_type: typeId, p_center: pointCode, p_start: start.toISOString(),
         p_name: contact.name, p_phone: contact.phone, p_email: contact.email, p_record: record,
       })
@@ -246,7 +264,7 @@ function makeApi(storageKey, detectSessionInUrl) {
       }).select().single()))
     },
     cancelAppointment: async (id) => {
-      const r = await sb.rpc('cancel_my_appointment', { p_id: id })
+      const r = await rpc('cancel_my_appointment', { p_id: id })
       if (!r.error) return
       if (!missingFn(r.error)) throw new Error(friendly(r.error.message))
       check(await sb.from('appointments').update({ status: 'cancelled' }).eq('id', id).eq('status', 'scheduled'))

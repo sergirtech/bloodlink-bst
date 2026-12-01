@@ -4,6 +4,7 @@ import { Button, Card, Avatar } from '../components/ui.jsx'
 import { CENTERS, ZONES } from '../data.js'
 import { BLOOD_GROUPS, age, bloodLabel, levelInfo, nextEligibleDate, phoneOk, postalOk } from '../lib/donor.js'
 import { fmtDate } from '../lib/dates.js'
+import { DEMO_AUTH } from '../lib/db.js'
 
 export default function Profile({ state, donor, api, go, notify, refresh, signOut }) {
   const [editing, setEditing] = useState(false)
@@ -177,10 +178,10 @@ export default function Profile({ state, donor, api, go, notify, refresh, signOu
         </Card>
       )}
 
-      <Card className="point-row" onClick={rotating ? undefined : rotateQr}>
+      {!DEMO_AUTH && <Card className="point-row" onClick={rotating ? undefined : rotateQr}>
         <span className="iconbox ib-indigo"><Icon name="refresh" size={18} /></span>
         <div className="grow"><b>{rotating ? 'Renovant…' : 'Renovar el meu QR'}</b><p className="small muted">Invalida el codi anterior si l'has compartit o en tens una captura.</p></div>
-      </Card>
+      </Card>}
 
       <button className="link red center strong row center-row gap8" onClick={signOut}><Icon name="logout" size={18} /> Tancar sessió</button>
       <p className="xs muted center">BST App · prototip v3.0</p>

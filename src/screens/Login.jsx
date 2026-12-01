@@ -45,7 +45,7 @@ export default function Login({ api, go }) {
         </div>
         <div className="row between">
           <label className="field-label" htmlFor="pass">Contrasenya</label>
-          <button type="button" className="link red small strong" onClick={() => go('forgot')}>Has oblidat la clau?</button>
+          {!DEMO_AUTH && <button type="button" className="link red small strong" onClick={() => go('forgot')}>Has oblidat la clau?</button>}
         </div>
         <div className="input">
           <Icon name="lock" size={20} />

@@ -214,7 +214,9 @@ declare a appointments;
 begin
   if not is_staff() then raise exception 'Només el personal del BST'; end if;
   update appointments set status = 'checked_in', checked_in_at = now()
-  where id = p_id and status = 'scheduled' returning * into a;
+  where id = p_id and status = 'scheduled'
+    and (scheduled_start at time zone 'Europe/Madrid')::date <= (now() at time zone 'Europe/Madrid')::date
+  returning * into a;
   if a.id is null then raise exception 'La cita no està programada (ja s''ha processat o cancel·lat)'; end if;
   return a;
 end $$;
@@ -228,6 +230,9 @@ begin
   select * into a from appointments where id = p_id for update;
   if a.id is null then raise exception 'Cita desconeguda'; end if;
   if a.status not in ('scheduled', 'checked_in') then raise exception 'Aquesta cita ja està tancada'; end if;
+  if (a.scheduled_start at time zone 'Europe/Madrid')::date > (now() at time zone 'Europe/Madrid')::date then
+    raise exception 'La cita és d''un altre dia: no es pot registrar la donació abans d''hora';
+  end if;
   loop
     v_id := 'DON-' || to_char(now() at time zone 'Europe/Madrid', 'YYYY-MMDD') || (floor(random() * 9000) + 1000)::int;
     exit when not exists (select 1 from donations where id = v_id);

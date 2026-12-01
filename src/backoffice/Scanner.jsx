@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import jsQR from 'jsqr'
 import Icon from '../components/Icon.jsx'
 import { Chip } from '../components/ui.jsx'
-import { parseQr } from '../lib/db.js'
+import { isDueToday, parseQr } from '../lib/db.js'
 import { age, bloodLabel } from '../lib/donor.js'
 import { fmtDateTime } from '../lib/dates.js'
 import { CENTER, STATUS, TYPE } from './Backoffice.jsx'
@@ -117,6 +117,7 @@ export default function Scanner({ api, notify, reload, appointments = [] }) {
   const a = result?.appointment
   const d = result?.donor
   const today = a && new Date(a.start).toDateString() === new Date().toDateString()
+  const due = a && isDueToday(a.start)
 
   return (
     <div className="bo-cols">
@@ -163,10 +164,10 @@ export default function Scanner({ api, notify, reload, appointments = [] }) {
                 <div className="row between"><b className="mono small">{a.id}</b><Chip tone={STATUS[a.status][1]}>{STATUS[a.status][0]}</Chip></div>
                 <span>{TYPE[a.typeId].label} · {CENTER[a.pointCode]?.name}</span>
                 <span className="small">{fmtDateTime(a.start)}</span>
-                {!today && ACTIVE.includes(a.status) && <span className="bo-alert small"><Icon name="alert" size={15} /> La cita no és d'avui</span>}
+                {!today && ACTIVE.includes(a.status) && <span className="bo-alert small"><Icon name="alert" size={15} /> {due ? 'La cita era d\'un dia anterior' : 'La cita és per a un altre dia: encara no es pot registrar'}</span>}
                 <div className="row gap8 wrap">
-                  {a.status === 'scheduled' && <button className="bo-btn" disabled={busy} onClick={() => act(() => api.checkIn(a.id), 'Arribada registrada')}>Registrar arribada</button>}
-                  {ACTIVE.includes(a.status) && <button className="bo-btn primary" disabled={busy} onClick={() => act(() => api.completeAppointment(a.id), 'Donació registrada')}><Icon name="check" size={14} /> Donació feta</button>}
+                  {a.status === 'scheduled' && <button className="bo-btn" disabled={busy || !due} onClick={() => act(() => api.checkIn(a.id), 'Arribada registrada')}>Registrar arribada</button>}
+                  {ACTIVE.includes(a.status) && <button className="bo-btn primary" disabled={busy || !due} onClick={() => act(() => api.completeAppointment(a.id), 'Donació registrada')}><Icon name="check" size={14} /> Donació feta</button>}
                   {ACTIVE.includes(a.status) && <button className="bo-btn" disabled={busy} onClick={() => act(() => api.setAppointmentStatus(a.id, 'no_show'), 'No presentat')}>No presentat</button>}
                 </div>
                 {result.donation && <span className="small teal-dark">Donació {result.donation.id} creada · {result.donation.volume || '—'} ml</span>}

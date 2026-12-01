@@ -59,6 +59,16 @@ Si el missatge és una pregunta, es pot desactivar la valoració. El fòrum most
 **mitjana** de les valoracions de la zona filtrada, una dada útil per al BST per
 detectar punts amb massa espera o experiències millorables.
 
+## Mode demo (actiu per defecte)
+
+- L'app i el backoffice accepten **qualsevol correu i contrasenya**; el backoffice (`#/backoffice`) s'obre sense login.
+- Tothom entra com el donant de demo **Marc Vila (BST-84920)**. Els canvis del perfil es guarden al navegador.
+- Reserves, QR, escàner, arribada, donació i fòrum es desen a Supabase i es veuen en temps real.
+- Una cita només es pot marcar com a feta el dia que toca (o després).
+
+Per passar a comptes reals: aplica el SQL de [`supabase/migrations/TOT_EN_UN.sql`](supabase/migrations/TOT_EN_UN.sql)
+i posa `VITE_REAL_AUTH=true` al `.env` (vegeu «Configuració» més avall).
+
 ## QR del donant
 
 El QR de la pantalla d'Inici és un codi real (llegible per qualsevol escàner) que conté un JSON:

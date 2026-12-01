@@ -29,8 +29,10 @@ function dayLabel(d) {
   tomorrow.setDate(tomorrow.getDate() + 1)
   if (isToday(d)) return 'AVUI'
   if (d.toDateString() === tomorrow.toDateString()) return 'DEMÀ'
-  return DAY_NAMES[d.getDay()].slice(0, 3).toUpperCase()
+  return DAY_ABBR[d.getDay()]
 }
+const DAY_ABBR = ['DG', 'DL', 'DT', 'DC', 'DJ', 'DV', 'DS']
+const MONTH_ABBR = ['gen.', 'febr.', 'març', 'abr.', 'maig', 'juny', 'jul.', 'ag.', 'set.', 'oct.', 'nov.', 'des.']
 
 export default function Booking({ state, donor, api, update, go, notify, refresh }) {
   const point = POINTS.find((p) => p.code === state.pointCode)
@@ -174,7 +176,7 @@ export default function Booking({ state, donor, api, update, go, notify, refresh
       <div className="days five">
         {days.map((x, i) => (
           <button key={x.toISOString()} className={day === i ? 'on' : ''} onClick={() => setDay(i)}>
-            <span>{dayLabel(x)}</span><b>{x.getDate()}</b><span>{DAY_NAMES[x.getDay()].slice(0, 3)}</span>
+            <span>{dayLabel(x)}</span><b>{x.getDate()}</b><span>{MONTH_ABBR[x.getMonth()]}</span>
           </button>
         ))}
       </div>

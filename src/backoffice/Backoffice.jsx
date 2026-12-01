@@ -3,7 +3,7 @@ import Icon from '../components/Icon.jsx'
 import { Chip, Stars } from '../components/ui.jsx'
 import JsonViewer from '../components/JsonViewer.jsx'
 import { CENTERS, DONATION_TYPES, ZONES, RATING_FIELDS } from '../data.js'
-import { DEMO_AUTH, staffApi as api } from '../lib/db.js'
+import { DEMO_AUTH, isDueToday, staffApi as api } from '../lib/db.js'
 import { donationHistoryRecord } from '../lib/bstRecord.js'
 import { fmtDateTime, fmtDate, timeAgo } from '../lib/dates.js'
 import Scanner from './Scanner.jsx'
@@ -249,9 +249,9 @@ function Appointments({ f, notify, reload }) {
                 <td>{fmtDateTime(a.start)}</td>
                 <td><Chip tone={STATUS[a.status][1]}>{STATUS[a.status][0]}</Chip></td>
                 <td className="actions">
-                  {a.status === 'scheduled' && <button className="bo-btn" disabled={busy === a.id} onClick={() => act(a, () => api.checkIn(a.id), 'Arribada registrada')}>Arribat</button>}
+                  {a.status === 'scheduled' && <button className="bo-btn" disabled={busy === a.id || !isDueToday(a.start)} title={isDueToday(a.start) ? undefined : 'Encara no és el dia de la cita'} onClick={() => act(a, () => api.checkIn(a.id), 'Arribada registrada')}>Arribat</button>}
                   {['scheduled', 'checked_in'].includes(a.status) && <>
-                    <button className="bo-btn primary" disabled={busy === a.id} onClick={() => act(a, () => api.completeAppointment(a.id), 'Donació registrada')}><Icon name="check" size={14} /> Marcar feta</button>
+                    <button className="bo-btn primary" disabled={busy === a.id || !isDueToday(a.start)} title={isDueToday(a.start) ? undefined : 'Encara no és el dia de la cita'} onClick={() => act(a, () => api.completeAppointment(a.id), 'Donació registrada')}><Icon name="check" size={14} /> Marcar feta</button>
                     <button className="bo-btn" disabled={busy === a.id} onClick={() => act(a, () => api.setAppointmentStatus(a.id, 'no_show'), 'Marcada com a no presentat')}>No presentat</button>
                   </>}
                   <button className="bo-btn" onClick={() => setJson(json?.id === a.id ? null : a)}><Icon name="code" size={14} /> JSON</button>
