@@ -1,4 +1,9 @@
 -- ════════════════════════════════════════════════════════════════
+--  BST App · TOT EN UN: migracions 002 + 003. Pega-ho sencer a Supabase → SQL Editor → Run.
+--  No esborra dades i es pot tornar a executar. Després, l'app passa sola a l'inici de sessió real.
+-- ════════════════════════════════════════════════════════════════
+
+-- ════════════════════════════════════════════════════════════════
 --  BST App · Migració 002: autenticació, seguretat per usuari,
 --  QR de check-in i reserves amb places limitades.
 --  S'executa DESPRÉS de supabase/schema.sql. No esborra dades.
@@ -102,14 +107,23 @@ drop policy if exists demo_all   on donations;
 drop policy if exists demo_read  on forum_posts;
 drop policy if exists demo_write on forum_posts;
 
+drop policy if exists centers_read on centers;
 create policy centers_read    on centers      for select using (true);
+drop policy if exists staff_self on staff;
 create policy staff_self      on staff        for select to authenticated using (user_id = auth.uid());
+drop policy if exists donors_read on donors;
 create policy donors_read     on donors       for select to authenticated using (auth_user_id = auth.uid() or is_staff());
+drop policy if exists donors_update on donors;
 create policy donors_update   on donors       for update to authenticated using (auth_user_id = auth.uid()) with check (auth_user_id = auth.uid());
+drop policy if exists appts_read on appointments;
 create policy appts_read      on appointments for select to authenticated using (donor_id = my_donor_id() or is_staff());
+drop policy if exists appts_staff on appointments;
 create policy appts_staff     on appointments for update to authenticated using (is_staff()) with check (is_staff());
+drop policy if exists donations_read on donations;
 create policy donations_read  on donations    for select to authenticated using (donor_id = my_donor_id() or is_staff());
+drop policy if exists posts_read on forum_posts;
 create policy posts_read      on forum_posts  for select to authenticated using (true);
+drop policy if exists posts_insert on forum_posts;
 create policy posts_insert    on forum_posts  for insert to authenticated with check (donor_id = my_donor_id());
 
 -- El donant només pot canviar les seves dades de contacte (ni l'ID, ni el token, ni el compte)
@@ -257,14 +271,15 @@ grant execute on function public.is_staff(), public.my_donor_id(),
   public.cancel_my_appointment(text), public.rotate_my_qr(), public.verify_qr(text, uuid, text, uuid),
   public.check_in_appointment(text), public.complete_appointment(text)
   to authenticated;
+
 -- ════════════════════════════════════════════════════════════════
---  BST App · Migració 003 (NOMÉS PER A LA DEMO)
---  Confirma el correu automàticament en registrar-se, així es pot entrar
---  a l'app sense clicar l'enllaç del correu. Treu-ho abans de producció:
---    drop trigger auto_confirm_email on auth.users;
---  S'executa DESPRÉS de 002_auth_qr.sql.
+--  BST App · Migració 003: posada en marxa (després de 002_auth_qr.sql)
 -- ════════════════════════════════════════════════════════════════
 
+-- 1. Confirmació automàtica del correu.
+--    El correu gratuït de Supabase només arriba als membres del projecte: fins que hi hagi
+--    un SMTP propi, els comptes es confirmen sols. Per exigir la confirmació:
+--      drop trigger auto_confirm_email on auth.users;
 create or replace function public.auto_confirm_email() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -277,10 +292,9 @@ drop trigger if exists auto_confirm_email on auth.users;
 create trigger auto_confirm_email before insert on auth.users
   for each row execute function public.auto_confirm_email();
 
--- Confirma els comptes que ja existeixen
 update auth.users set email_confirmed_at = now() where email_confirmed_at is null;
 
--- Perfil de donant per als comptes creats abans de la migració 002
+-- 2. Perfil de donant per als comptes creats abans de la migració 002
 insert into donors (id, auth_user_id, full_name, birth_date, blood_group, email, phone, zone,
                     reference_center_code, municipality, district, postal_code)
 select
@@ -298,13 +312,13 @@ select
   nullif(trim(m->>'postal_code'), '')
 from auth.users u
 cross join lateral (select coalesce(u.raw_user_meta_data, '{}'::jsonb) as m) meta
-where not exists (select 1 from donors d where d.auth_user_id = u.id)
-  and not exists (select 1 from staff s where s.user_id = u.id);
+where not exists (select 1 from donors d where d.auth_user_id = u.id);
 
--- DEMO: qualsevol usuari amb sessió compta com a personal del BST (pot entrar al backoffice,
--- validar QR i tancar cites). En producció, torna a la versió de 002_auth_qr.sql:
---   create or replace function public.is_staff() ... select exists (select 1 from staff where user_id = auth.uid())
-create or replace function public.is_staff() returns boolean
-language sql stable security definer set search_path = public as $$
-  select auth.uid() is not null
-$$;
+-- 3. Personal del BST: els comptes que ja existien en aplicar aquesta migració
+--    (el de l'equip). Els comptes nous que es registrin a l'app són només donants.
+--    Per donar d'alta més personal:
+--      insert into staff (user_id, full_name) select id, 'Nom' from auth.users where email = '...';
+insert into staff (user_id, full_name, center_code)
+select u.id, coalesce(nullif(u.raw_user_meta_data->>'full_name', ''), split_part(u.email, '@', 1)), 'BST-HCB'
+from auth.users u
+on conflict (user_id) do nothing;

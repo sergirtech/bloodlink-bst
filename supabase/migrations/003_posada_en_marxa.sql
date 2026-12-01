@@ -1,11 +1,11 @@
 -- ════════════════════════════════════════════════════════════════
---  BST App · Migració 003 (NOMÉS PER A LA DEMO)
---  Confirma el correu automàticament en registrar-se, així es pot entrar
---  a l'app sense clicar l'enllaç del correu. Treu-ho abans de producció:
---    drop trigger auto_confirm_email on auth.users;
---  S'executa DESPRÉS de 002_auth_qr.sql.
+--  BST App · Migració 003: posada en marxa (després de 002_auth_qr.sql)
 -- ════════════════════════════════════════════════════════════════
 
+-- 1. Confirmació automàtica del correu.
+--    El correu gratuït de Supabase només arriba als membres del projecte: fins que hi hagi
+--    un SMTP propi, els comptes es confirmen sols. Per exigir la confirmació:
+--      drop trigger auto_confirm_email on auth.users;
 create or replace function public.auto_confirm_email() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -18,10 +18,9 @@ drop trigger if exists auto_confirm_email on auth.users;
 create trigger auto_confirm_email before insert on auth.users
   for each row execute function public.auto_confirm_email();
 
--- Confirma els comptes que ja existeixen
 update auth.users set email_confirmed_at = now() where email_confirmed_at is null;
 
--- Perfil de donant per als comptes creats abans de la migració 002
+-- 2. Perfil de donant per als comptes creats abans de la migració 002
 insert into donors (id, auth_user_id, full_name, birth_date, blood_group, email, phone, zone,
                     reference_center_code, municipality, district, postal_code)
 select
@@ -39,13 +38,13 @@ select
   nullif(trim(m->>'postal_code'), '')
 from auth.users u
 cross join lateral (select coalesce(u.raw_user_meta_data, '{}'::jsonb) as m) meta
-where not exists (select 1 from donors d where d.auth_user_id = u.id)
-  and not exists (select 1 from staff s where s.user_id = u.id);
+where not exists (select 1 from donors d where d.auth_user_id = u.id);
 
--- DEMO: qualsevol usuari amb sessió compta com a personal del BST (pot entrar al backoffice,
--- validar QR i tancar cites). En producció, torna a la versió de 002_auth_qr.sql:
---   create or replace function public.is_staff() ... select exists (select 1 from staff where user_id = auth.uid())
-create or replace function public.is_staff() returns boolean
-language sql stable security definer set search_path = public as $$
-  select auth.uid() is not null
-$$;
+-- 3. Personal del BST: els comptes que ja existien en aplicar aquesta migració
+--    (el de l'equip). Els comptes nous que es registrin a l'app són només donants.
+--    Per donar d'alta més personal:
+--      insert into staff (user_id, full_name) select id, 'Nom' from auth.users where email = '...';
+insert into staff (user_id, full_name, center_code)
+select u.id, coalesce(nullif(u.raw_user_meta_data->>'full_name', ''), split_part(u.email, '@', 1)), 'BST-HCB'
+from auth.users u
+on conflict (user_id) do nothing;

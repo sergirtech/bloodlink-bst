@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import Icon from './components/Icon.jsx'
 import { Avatar } from './components/ui.jsx'
 import { CENTERS } from './data.js'
 import { CONFIGURED, donorApi as api } from './lib/db.js'
 import { nextEligibleDate } from './lib/donor.js'
 import { fmtDate, fmtDateTime } from './lib/dates.js'
-import Backoffice from './backoffice/Backoffice.jsx'
+const Backoffice = lazy(() => import('./backoffice/Backoffice.jsx'))
 import Login from './screens/Login.jsx'
 import Register from './screens/Register.jsx'
 import { ForgotPassword, ResetPassword } from './screens/Recover.jsx'
@@ -52,7 +52,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
   if (!CONFIGURED) return <ConfigMissing />
-  return bo ? <Backoffice /> : <DonorApp />
+  return bo ? <Suspense fallback={null}><Backoffice /></Suspense> : <DonorApp />
 }
 
 function ConfigMissing() {

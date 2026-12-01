@@ -10,7 +10,7 @@ fet a partir del disseny de Figma d'**Adrian Ursu, Álvaro García i Sergi Romer
 
 | Pantalla | Què s'hi pot fer |
 |---|---|
-| **Inici de sessió** | Accés real amb Supabase Auth; la sessió es manté en recarregar |
+| **Inici de sessió** | Supabase Auth (o mode demo); la sessió es manté en recarregar |
 | **Registre** | Alta de donant amb validació (edat 18–65, telèfon, codi postal) i consentiment RGPD |
 | **Recuperar accés** | Enllaç per correu per crear una contrasenya nova |
 | **Inici** | Grup sanguini, nivell, període de descans, **QR real** amb JSON i propera cita |
@@ -59,15 +59,19 @@ Si el missatge és una pregunta, es pot desactivar la valoració. El fòrum most
 **mitjana** de les valoracions de la zona filtrada, una dada útil per al BST per
 detectar punts amb massa espera o experiències millorables.
 
-## Mode demo (actiu per defecte)
+## Mode demo i mode real (automàtic)
 
-- L'app i el backoffice accepten **qualsevol correu i contrasenya**; el backoffice (`#/backoffice`) s'obre sense login.
-- Tothom entra com el donant de demo **Marc Vila (BST-84920)**. Els canvis del perfil es guarden al navegador.
-- Reserves, QR, escàner, arribada, donació i fòrum es desen a Supabase i es veuen en temps real.
-- Una cita només es pot marcar com a feta el dia que toca (o després).
+En arrencar, l'app mira la base de dades i tria el mode sola:
 
-Per passar a comptes reals: aplica el SQL de [`supabase/migrations/TOT_EN_UN.sql`](supabase/migrations/TOT_EN_UN.sql)
-i posa `VITE_REAL_AUTH=true` al `.env` (vegeu «Configuració» més avall).
+- **Mode demo** (mentre no s'ha aplicat la migració): l'app i el backoffice accepten **qualsevol correu
+  i contrasenya**, el backoffice (`#/backoffice`) s'obre sense login i tothom entra com el donant
+  de demo **Marc Vila (BST-84920)**. Els canvis del perfil es guarden al navegador.
+- **Mode real** (després d'aplicar [`TOT_EN_UN.sql`](supabase/migrations/TOT_EN_UN.sql)): Supabase Auth,
+  cada donant veu només les seves dades i el backoffice només és per al personal.
+
+En tots dos modes, reserves, QR, escàner, arribada, donació i fòrum es desen a Supabase i es veuen en
+temps real, i una cita només es pot marcar com a feta el dia que toca (o després).
+Es pot forçar un mode amb `VITE_REAL_AUTH=true` o `false` al `.env`.
 
 ## QR del donant
 
@@ -118,18 +122,43 @@ L'app i el backoffice tenen **sessions separades**: es poden tenir oberts alhora
   `complete_appointment`…), que validen places, període de descans i permisos.
 - L'autor dels missatges del fòrum el posa la base de dades a partir de la sessió.
 
-### Configuració (una sola vegada)
+### Posada en marxa del login real (una sola vegada, 2 minuts)
 
-1. Supabase → **SQL Editor**: executa [`supabase/schema.sql`](supabase/schema.sql) (si la base de dades és nova)
-   i després [`supabase/migrations/002_auth_qr.sql`](supabase/migrations/002_auth_qr.sql).
+1. Supabase → **SQL Editor**: enganxa i executa [`supabase/migrations/TOT_EN_UN.sql`](supabase/migrations/TOT_EN_UN.sql)
+   (si la base de dades és nova, primer [`supabase/schema.sql`](supabase/schema.sql)). Es pot tornar a executar sense problemes.
+   - Els comptes que ja existeixen passen a ser **personal del BST** i també donants.
+   - Els comptes nous que es registren a l'app són **donants**, amb el correu confirmat automàticament.
 2. Supabase → **Authentication → URL Configuration**: posa l'adreça de GitHub Pages com a *Site URL*
-   i afegeix-la (i `http://localhost:5173`) a *Redirect URLs*, perquè funcionin els enllaços dels correus.
-3. Supabase → **Authentication → Sign In / Providers → Email**: per a la demo, desactiva
-   *Confirm email* (el servei de correu gratuït de Supabase només envia a membres del projecte).
-   Si el deixes actiu, cal configurar un SMTP propi.
-4. Registra a l'app un compte de donant i un de personal, i executa
-   [`supabase/demo_accounts.sql`](supabase/demo_accounts.sql) amb els dos correus.
-5. Connexió: fitxer `.env` (`VITE_SUPABASE_URL` i `VITE_SUPABASE_ANON_KEY`, la clau publicable).
+   i afegeix-la (i `http://localhost:5173`) a *Redirect URLs*, perquè funcioni «Has oblidat la clau?».
+3. Recarrega l'app: passa sola al mode real.
+
+Per donar d'alta més personal:
+
+```sql
+insert into staff (user_id, full_name) select id, 'Nom Cognom' from auth.users where email = 'persona@bst.cat';
+```
+
+Connexió: fitxer `.env` amb `VITE_SUPABASE_URL` i `VITE_SUPABASE_ANON_KEY` (la clau publicable);
+a GitHub, com a *secrets* del repositori amb el mateix nom.
+
+## App instal·lable (PWA)
+
+Des del mòbil, **Afegeix a la pantalla d'inici**: s'obre a pantalla completa amb la icona del BST.
+El *service worker* demana sempre la versió nova a la xarxa i només fa servir la còpia desada si no
+hi ha connexió; les dades de Supabase no es desen mai al dispositiu.
+
+## Proves
+
+```bash
+npm test           # unitàries + base de dades (s'executen també a cada publicació)
+npm run test:e2e   # flux complet amb Chrome contra http://localhost:4173 (npm run build && npx vite preview)
+```
+
+- **Unitàries** ([`tests/unit.test.mjs`](tests/unit.test.mjs)): punts i nivells, període de descans, validacions,
+  horaris, distàncies, QR (es genera i es torna a llegir amb el logo al mig) i registres JSON contra l'esquema.
+- **Base de dades** ([`tests/db.test.mjs`](tests/db.test.mjs)): executa el SQL en un PostgreSQL en memòria i comprova
+  la seguretat (RLS), places per franja, període de descans, QR falsos i tancament de cites.
+- **E2E** ([`tests/e2e.mjs`](tests/e2e.mjs)): login, reserva, QR, escàner del backoffice, cancel·lació, fòrum i perfil.
 
 ## Executar en local
 

@@ -11,9 +11,23 @@ const URL = import.meta.env.VITE_SUPABASE_URL
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY
 export const CONFIGURED = Boolean(URL && KEY)
 
-// MODE DEMO D'ACCÉS: s'entra amb qualsevol correu i contrasenya, sense Supabase Auth.
-// Per activar l'inici de sessió real, posa VITE_REAL_AUTH=true al fitxer .env.
-export const DEMO_AUTH = import.meta.env.VITE_REAL_AUTH !== 'true'
+// MODE D'ACCÉS
+// · Real: Supabase Auth, cada donant amb el seu compte i seguretat RLS (migració 002 aplicada).
+// · Demo: qualsevol correu i contrasenya, tothom és el donant de demo (base de dades sense la migració).
+// Per defecte es detecta sol en arrencar (detectMode). VITE_REAL_AUTH=true|false el força.
+const FORCE = import.meta.env.VITE_REAL_AUTH
+export let DEMO_AUTH = FORCE !== 'true'
+
+/** Decideix el mode abans de pintar l'app. Amb la migració 002, l'accés anònim als donants queda tancat. */
+export async function detectMode() {
+  if (!CONFIGURED || FORCE === 'true' || FORCE === 'false') return DEMO_AUTH
+  try {
+    const res = await fetch(`${URL}/rest/v1/donors?select=id&limit=1`, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` } })
+    const rows = res.ok ? await res.json() : []
+    DEMO_AUTH = Array.isArray(rows) && rows.length > 0
+  } catch { /* sense connexió: es manté el mode demo */ }
+  return DEMO_AUTH
+}
 
 /* ───────── Conversió files ↔ objectes de l'app ───────── */
 const minutesSince = (iso) => Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000))
@@ -285,23 +299,4 @@ function makeApi(storageKey, detectSessionInUrl) {
 export const donorApi = makeApi('bst-donor-session', true)
 export const staffApi = makeApi('bst-staff-session', false)
 
-/** Contingut JSON del QR del donant. El personal el valida amb verify_qr. */
-export function qrPayload(donor, appt) {
-  const active = appt && ['scheduled', 'checked_in'].includes(appt.status)
-  return {
-    type: 'bst.checkin',
-    v: 1,
-    donor_id: donor.id,
-    token: donor.qrToken,
-    appointment_id: active ? appt.id : null,
-    appointment_token: active ? appt.checkinToken : null,
-  }
-}
-
-/** Llegeix i valida el text d'un QR escanejat. Llança un error si no és un QR del BST. */
-export function parseQr(text) {
-  let data
-  try { data = JSON.parse(text) } catch { throw new Error('El QR no conté un JSON vàlid') }
-  if (data?.type !== 'bst.checkin' || !data.donor_id || !data.token) throw new Error('Aquest QR no és un codi de donant del BST')
-  return data
-}
+export { qrPayload, parseQr } from './qr.js'

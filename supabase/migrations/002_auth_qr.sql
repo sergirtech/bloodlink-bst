@@ -102,14 +102,23 @@ drop policy if exists demo_all   on donations;
 drop policy if exists demo_read  on forum_posts;
 drop policy if exists demo_write on forum_posts;
 
+drop policy if exists centers_read on centers;
 create policy centers_read    on centers      for select using (true);
+drop policy if exists staff_self on staff;
 create policy staff_self      on staff        for select to authenticated using (user_id = auth.uid());
+drop policy if exists donors_read on donors;
 create policy donors_read     on donors       for select to authenticated using (auth_user_id = auth.uid() or is_staff());
+drop policy if exists donors_update on donors;
 create policy donors_update   on donors       for update to authenticated using (auth_user_id = auth.uid()) with check (auth_user_id = auth.uid());
+drop policy if exists appts_read on appointments;
 create policy appts_read      on appointments for select to authenticated using (donor_id = my_donor_id() or is_staff());
+drop policy if exists appts_staff on appointments;
 create policy appts_staff     on appointments for update to authenticated using (is_staff()) with check (is_staff());
+drop policy if exists donations_read on donations;
 create policy donations_read  on donations    for select to authenticated using (donor_id = my_donor_id() or is_staff());
+drop policy if exists posts_read on forum_posts;
 create policy posts_read      on forum_posts  for select to authenticated using (true);
+drop policy if exists posts_insert on forum_posts;
 create policy posts_insert    on forum_posts  for insert to authenticated with check (donor_id = my_donor_id());
 
 -- El donant només pot canviar les seves dades de contacte (ni l'ID, ni el token, ni el compte)
