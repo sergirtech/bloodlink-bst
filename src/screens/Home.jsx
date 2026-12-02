@@ -3,7 +3,7 @@ import Icon from '../components/Icon.jsx'
 import QRCode from '../components/QRCode.jsx'
 import { Button, Card, Chip } from '../components/ui.jsx'
 import { DONATION_TYPES, pointByCode } from '../data.js'
-import { qrPayload } from '../lib/db.js'
+import { qrPayload, qrText } from '../lib/db.js'
 import { bloodLabel, levelInfo, nextEligibleDate } from '../lib/donor.js'
 import { fmtDate, fmtDateTime } from '../lib/dates.js'
 
@@ -52,7 +52,7 @@ export default function Home({ state, donor, go }) {
       <Card className="center qr-card">
         <h2 className="h-md">Ensenya el QR per donar</h2>
         <p className="muted small">{active ? 'Inclou la teva cita: el personal la trobarà en escanejar-lo.' : 'Mostra aquest codi en arribar al punt de donació.'}</p>
-        <div className="qr-frame"><QRCode value={payload} size={196} /></div>
+        <div className="qr-frame"><QRCode value={qrText(payload)} size={196} /></div>
         <span className="kicker">ID DONANT: #{donor.id}</span>
         <button className="link small strong row gap6 mt6" onClick={() => setShowJson(!showJson)}>
           <Icon name="code" size={14} /> {showJson ? 'Amagar el contingut' : 'Què conté el QR?'}
@@ -60,7 +60,7 @@ export default function Home({ state, donor, go }) {
         {showJson && (
           <>
             <pre className="qr-json">{JSON.stringify({ ...payload, token: '••••' + String(payload.token).slice(-4), appointment_token: payload.appointment_token && '••••' + String(payload.appointment_token).slice(-4) }, null, 2)}</pre>
-            <p className="xs muted">Els tokens són secrets: només el personal del BST els pot validar. Si comparteixes el QR, el pots renovar des del perfil.</p>
+            <p className="xs muted">El QR és un enllaç segur al backoffice del BST amb aquest JSON: en escanejar-lo, el personal valida la teva cita. Els tokens són secrets; si comparteixes el QR, el pots renovar des del perfil.</p>
           </>
         )}
       </Card>

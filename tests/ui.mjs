@@ -7,6 +7,9 @@ import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import FhirValidator from '@asymmetrik/fhir-json-schema-validator'
+import jsQR from 'jsqr'
+import { PNG } from 'pngjs'
+import { parseQr } from '../src/lib/qr.js'
 
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'bst-ui-')) + path.sep
 const fhir = new FhirValidator()
@@ -157,6 +160,14 @@ try {
     const len = (await text(page)).length
     check(`pantalla «${s}» sense errors`, errors.length === before && len > 100)
     if (s === 'community') check('fòrum: zona antiga normalitzada a comarca', (await text(page)).includes('Barcelonès'))
+    if (s === 'home') {
+      // El QR que veu el donant: un enllaç al backoffice amb el JSON (llegit de la captura, com una càmera)
+      await page.waitForSelector('.qr-svg svg')
+      const png = PNG.sync.read(Buffer.from(await (await page.$('.qr-real')).screenshot()))
+      const read = jsQR(new Uint8ClampedArray(png.data), png.width, png.height)?.data || ''
+      check('QR d\'Inici: enllaç que obre el backoffice', /#\/backoffice\/scan\?d=/.test(read), read.slice(0, 70) + '…')
+      check('QR d\'Inici: porta el JSON del donant', (() => { try { return parseQr(read).donor_id === 'BST-10001' } catch { return false } })())
+    }
     await page.close()
   }
 } catch (e) {

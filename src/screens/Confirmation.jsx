@@ -6,7 +6,7 @@ import { DONATION_TYPES, pointByCode } from '../data.js'
 import { appointmentBundle, bundleSummary } from '../lib/fhir.js'
 import { fmtDateTime } from '../lib/dates.js'
 import QRCode from '../components/QRCode.jsx'
-import { qrPayload } from '../lib/db.js'
+import { qrPayload, qrText } from '../lib/db.js'
 
 const TITLE = { scheduled: 'Cita confirmada!', checked_in: 'Arribada registrada', completed: 'Donació feta. Gràcies!' }
 const TEXT = {
@@ -71,7 +71,7 @@ export default function Confirmation({ state, donor, api, update, go, notify, re
       {['scheduled', 'checked_in'].includes(appt.status) && (
         <Card className="center qr-card">
           <b>QR de la cita</b>
-          <div className="qr-frame"><QRCode value={qrPayload(donor, appt)} size={170} /></div>
+          <div className="qr-frame"><QRCode value={qrText(qrPayload(donor, appt))} size={170} /></div>
           <span className="xs muted">També el tens a la pantalla d'Inici</span>
         </Card>
       )}

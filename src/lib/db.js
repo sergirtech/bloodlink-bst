@@ -299,4 +299,4 @@ function makeApi(storageKey, detectSessionInUrl) {
 export const donorApi = makeApi('bst-donor-session', true)
 export const staffApi = makeApi('bst-staff-session', false)
 
-export { qrPayload, parseQr } from './qr.js'
+export { qrPayload, qrText, parseQr } from './qr.js'

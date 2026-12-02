@@ -60,7 +60,7 @@ function StaffLogin() {
       <form className="bo-card bo-login" onSubmit={submit}>
         <div className="bo-logo">
           <span className="logo"><Icon name="dropFill" size={18} color="#fff" stroke={0} /></span>
-          <div><b>BST Backoffice</b><span>Mode demo: qualsevol correu i contrasenya</span></div>
+          <div><b>BST Backoffice</b><span>Accés només per al personal del BST</span></div>
         </div>
         <label className="bo-field">Correu<input type="text" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
         <label className="bo-field">Contrasenya<input type="password" autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} required /></label>
@@ -72,8 +72,19 @@ function StaffLogin() {
   )
 }
 
+// QR escanejat amb la càmera del mòbil: #/backoffice/scan?d=… obre l'escàner amb el codi
+const scannedFromUrl = () => (/^#\/backoffice\/scan\?/.test(window.location.hash) ? window.location.hash : null)
+
 function BackofficeApp({ staff, email, demo }) {
-  const [page, setPage] = useState('summary')
+  const [scanned, setScanned] = useState(scannedFromUrl)
+  const [page, setPage] = useState(() => (scanned ? 'scan' : 'summary'))
+  useEffect(() => {
+    // Es treu el codi de l'adreça (i de l'historial) un cop llegit
+    if (scanned) window.history.replaceState(null, '', window.location.pathname + window.location.search + '#/backoffice')
+    const onHash = () => { const s = scannedFromUrl(); if (s) { setScanned(s); setPage('scan') } }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const [zone, setZone] = useState('all')
   const [data, setData] = useState({ appointments: [], donations: [], posts: [], loading: true, error: null })
   const [updatedAt, setUpdatedAt] = useState(null)
@@ -148,7 +159,7 @@ function BackofficeApp({ staff, email, demo }) {
         {data.loading ? <p className="muted">Carregant dades…</p> : (
           <>
             {page === 'summary' && <Summary {...props} />}
-            {page === 'scan' && <Scanner api={api} notify={notify} reload={load} appointments={data.appointments} />}
+            {page === 'scan' && <Scanner api={api} notify={notify} reload={load} appointments={data.appointments} initial={scanned} onInitial={() => setScanned(null)} />}
             {page === 'appointments' && <Appointments {...props} />}
             {page === 'donations' && <Donations {...props} />}
             {page === 'ratings' && <Ratings {...props} />}

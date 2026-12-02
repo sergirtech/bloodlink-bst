@@ -7,7 +7,7 @@ import { PNG } from 'pngjs'
 import FhirValidator from '@asymmetrik/fhir-json-schema-validator'
 
 import { levelInfo, nextEligibleDate, bloodLabel, initials, age, ageError, phoneOk, emailOk, postalOk, WAIT_DAYS } from '../src/lib/donor.js'
-import { qrPayload, parseQr } from '../src/lib/qr.js'
+import { qrPayload, qrText, parseQr } from '../src/lib/qr.js'
 import { appointmentBundle, appointmentsBundle, donationsBundle, donorHistoryBundle, PENDING_ID, SYSTEM } from '../src/lib/fhir.js'
 import { parseSchedule, intervalsOn, isOpenAt } from '../src/lib/schedule.js'
 import {
@@ -149,13 +149,24 @@ test('contingut del QR: amb i sense cita', () => {
 })
 
 test('lectura del QR: valida el format', () => {
-  assert.throws(() => parseQr('hola'), /JSON vàlid/)
+  assert.throws(() => parseQr('hola'), /no és un codi de donant/)
   assert.throws(() => parseQr('{"type":"altre"}'), /no és un codi de donant/)
-  assert.equal(parseQr(JSON.stringify(qrPayload(DONOR, null))).donor_id, DONOR.id)
+  assert.throws(() => parseQr('{no json'), /JSON vàlid/)
+  assert.throws(() => parseQr('https://exemple.cat/#/backoffice/scan?d=%%%'), /no és un codi de donant/)
+  assert.equal(parseQr(JSON.stringify(qrPayload(DONOR, null))).donor_id, DONOR.id) // QR antics (JSON pla)
+})
+
+test('el QR és un enllaç al backoffice que porta el JSON', () => {
+  const payload = qrPayload(DONOR, { id: 'CITA-2026-483920', status: 'scheduled', checkinToken: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d' })
+  const url = qrText(payload, 'https://sergirtech.github.io/bloodlink-bst/')
+  assert.match(url, /^https:\/\/sergirtech\.github\.io\/bloodlink-bst\/#\/backoffice\/scan\?d=[A-Za-z0-9_-]+$/)
+  assert.ok(!url.split('#')[0].includes('d='), 'el codi va després del #: no arriba al servidor')
+  assert.deepEqual(parseQr(url), payload)
+  assert.deepEqual(parseQr(` ${url}\n`), payload)
 })
 
 test('el QR generat es llegeix amb el lector del backoffice (amb el logo al mig)', async () => {
-  const payload = JSON.stringify(qrPayload(DONOR, { id: 'CITA-2026-483920', status: 'scheduled', checkinToken: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d' }))
+  const payload = qrText(qrPayload(DONOR, { id: 'CITA-2026-483920', status: 'scheduled', checkinToken: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d' }), 'https://sergirtech.github.io/bloodlink-bst/')
   const png = PNG.sync.read(await QR.toBuffer(payload, { errorCorrectionLevel: 'Q', margin: 1, scale: 4 }))
   const { width: w, height: h, data } = png
   const half = Math.round((w * 0.17) / 2) + 4

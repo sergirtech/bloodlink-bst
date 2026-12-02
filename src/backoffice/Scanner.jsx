@@ -20,7 +20,7 @@ function decode(canvas, source, w, h) {
   return jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' })?.data || null
 }
 
-export default function Scanner({ api, notify, reload, appointments = [] }) {
+export default function Scanner({ api, notify, reload, appointments = [], initial = null, onInitial }) {
   const video = useRef(null)
   const canvas = useRef(null)
   const stream = useRef(null)
@@ -58,6 +58,11 @@ export default function Scanner({ api, notify, reload, appointments = [] }) {
       setBusy(false)
     }
   }
+
+  // QR obert des de la càmera del mòbil (enllaç amb el codi): es valida directament
+  useEffect(() => {
+    if (initial) { handle(initial); onInitial?.() }
+  }, [initial]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = async () => {
     setError(null)
@@ -140,7 +145,7 @@ export default function Scanner({ api, notify, reload, appointments = [] }) {
         </div>
         <details className="scan-manual">
           <summary>Introduir el contingut manualment</summary>
-          <textarea rows={4} value={manual} onChange={(e) => setManual(e.target.value)} placeholder='{"type":"bst.checkin","v":1,"donor_id":"BST-…","token":"…"}' />
+          <textarea rows={4} value={manual} onChange={(e) => setManual(e.target.value)} placeholder={'Enganxa l\'enllaç del QR o el JSON {"type":"bst.checkin", …}'} />
           <button className="bo-btn" disabled={!manual.trim() || busy} onClick={() => handle(manual)}>Validar</button>
         </details>
         {busy && <p className="small muted">Validant…</p>}
