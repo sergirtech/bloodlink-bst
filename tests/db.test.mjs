@@ -57,7 +57,13 @@ await as(u2)
 await t('donant només veu el seu perfil', async () => (await q('select id from donors')).map((r) => r.id))
 const start = "date_trunc('day', now()) + interval '3 days 9 hours 30 minutes'"
 let appt
-await t('reserva una cita', async () => { appt = (await q(`select * from book_appointment('plasma','BST-HCB', ${start}, 'Laia', '600111222', 'laia@exemple.cat', '{"appointment":{}}')`))[0]; return { id: appt.id, record_id: appt.record.appointment.appointment_id === appt.id } })
+const FHIR = JSON.stringify({ resourceType: 'Bundle', type: 'transaction', entry: [{ resource: { resourceType: 'Appointment', identifier: [{ value: 'PENDING-ID' }] }, request: { method: 'PUT', url: 'Appointment?identifier=x|PENDING-ID' } }] })
+await t('reserva una cita (registre FHIR amb l\'identificador definitiu)', async () => {
+  appt = (await q(`select * from book_appointment('plasma','BST-HCB', ${start}, 'Laia', '600111222', 'laia@exemple.cat', '${FHIR}')`))[0]
+  const e = appt.record.entry[0]
+  if (e.resource.identifier[0].value !== appt.id || !e.request.url.endsWith(appt.id)) throw new Error('identificador no substituït')
+  return { id: appt.id }
+})
 await expectError('no pot tenir dues cites', `select book_appointment('plasma','BST-HCB', ${start} + interval '1 day','x','600','a@a.cat','{}')`, /Ja tens una cita/)
 await t('slot_usage compta la plaça', async () => (await q(`select booked from slot_usage('BST-HCB', now(), now() + interval '10 days')`))[0])
 await expectError('donant no pot validar QR', `select verify_qr('BST-84920', gen_random_uuid())`, /personal/)
@@ -87,6 +93,24 @@ await expectError('no es pot tancar dues vegades', `select complete_appointment(
 await as(u2)
 await t('el donant veu la seva donació', async () => (await q(`select count(*)::int n from donations`))[0])
 await expectError('període de descans', `select book_appointment('plasma','BST-HCB', now() + interval '2 days', 'Laia', '600', 'l@l.cat', '{}')`, /Encara no pots/)
+
+// ── Punts reals: campanyes del calendari i punts tancats ──
+await db.exec('reset role')
+const [{ id: u4 }] = await q(`insert into auth.users (email) values ('marta@exemple.cat') returning id`)
+await as(u4)
+const day = "(date_trunc('day', now() at time zone 'Europe/Madrid') + interval '4 days 10 hours') at time zone 'Europe/Madrid'"
+const campCode = `'BST-C13509-' || to_char(${day} at time zone 'Europe/Madrid', 'YYYYMMDD')`
+const LOC = JSON.stringify({ resourceType: 'Bundle', entry: [{ resource: { resourceType: 'Location', name: 'Unitat mòbil · Badalona', physicalType: { coding: [{ code: 've' }] }, address: { text: 'Pl. Països Catalans, Badalona', city: 'Badalona', district: 'Barcelonès' }, position: { latitude: 41.44, longitude: 2.23 } } }] })
+await expectError('punt desconegut', `select book_appointment('whole_blood','BST-INVENTAT', ${day}, 'Marta', '600', 'm@m.cat', '{}')`, /desconegut/)
+await expectError('punt tancat (unitat antiga de la demo)', `select book_appointment('whole_blood','BST-MOB-UPC', ${day}, 'Marta', '600', 'm@m.cat', '{}')`, /ja no està actiu/)
+await expectError('campanya en un altre dia', `select book_appointment('whole_blood', ${campCode}, ${day} + interval '1 day', 'Marta', '600', 'm@m.cat', '{}')`, /dia de la campanya/)
+await t('reserva en una campanya del BST', async () => {
+  const [a] = await q(`select * from book_appointment('whole_blood', ${campCode}, ${day}, 'Marta', '600', 'm@m.cat', '${LOC}')`)
+  return { center: a.center_code, status: a.status }
+})
+await db.exec('reset role')
+await t('la campanya queda registrada com a punt', async () => (await q(`select name, kind, municipality, comarca, lat from centers where code like 'BST-C13509-%'`))[0])
+await t('hospitals reals carregats', async () => (await q(`select count(*)::int n, count(*) filter (where active)::int actius, count(lat)::int amb_coordenades from centers where kind = 'hospital'`))[0])
 
 console.log(`\n${ok} correctes, ${fail} fallades`)
 process.exit(fail ? 1 : 0)

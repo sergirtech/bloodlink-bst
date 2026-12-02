@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import Icon from './Icon.jsx'
-import { toPrettyJson, downloadJson, copyJson } from '../lib/bstRecord.js'
+import { toPrettyJson, downloadJson, copyJson } from '../lib/fhir.js'
 
 // Ressaltat simple de sintaxi JSON
 function highlight(json) {

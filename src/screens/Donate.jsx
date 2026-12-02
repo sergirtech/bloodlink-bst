@@ -1,66 +1,48 @@
-import { useMemo, useState } from 'react'
+import { Suspense, lazy, useMemo, useState } from 'react'
 import Icon from '../components/Icon.jsx'
 import { Button, Card, Chip } from '../components/ui.jsx'
-import { DONATION_TYPES, POINTS, distanceKm, fmtKm, isOpenNow } from '../data.js'
+import {
+  DONATION_TYPES, KIND_LABEL, POINTS, POINTS_UPDATED, directionsUrl, distanceKm, fmtKm, hoursOn, isOpenNow, openDays, placeCenter,
+} from '../data.js'
+import { fmtDate } from '../lib/dates.js'
 
-// Mapa il·lustrat de Barcelona (sense dependències ni claus d'API)
-function MiniMap({ selected, onSelect, dist, nearest }) {
-  const [zoom, setZoom] = useState(1)
-  return (
-    <div className="map">
-      <div className="map-canvas" style={{ transform: `scale(${zoom})` }}>
-        <svg viewBox="0 0 100 70" preserveAspectRatio="none" className="map-bg">
-          <rect width="100" height="70" fill="#E9EEF3" />
-          <path d="M70 0 L100 0 L100 70 L88 70 C84 55 80 40 74 28 C72 18 70 8 70 0Z" fill="#B9DDF2" />
-          <path d="M0 12 C20 8 30 18 40 14 S60 4 70 6" stroke="#fff" strokeWidth="2.2" fill="none" />
-          <path d="M5 40 C25 36 45 44 65 30 S80 22 90 30" stroke="#fff" strokeWidth="2.8" fill="none" />
-          <path d="M30 0 C34 20 38 40 34 70" stroke="#fff" strokeWidth="2" fill="none" />
-          <path d="M55 0 C52 25 56 45 62 70" stroke="#fff" strokeWidth="1.6" fill="none" />
-          <path d="M0 58 C20 55 40 62 70 52" stroke="#FCE7A8" strokeWidth="1.6" fill="none" />
-          <circle cx="22" cy="22" r="7" fill="#D6EBD4" /><circle cx="44" cy="58" r="5" fill="#D6EBD4" />
-        </svg>
-        <span className="map-label" style={{ left: '52%', top: '36%' }}>Barcelona</span>
-        <span className="map-label sm" style={{ left: '30%', top: '62%' }}>L'Hospitalet</span>
-        <span className="map-label sm" style={{ left: '36%', top: '22%' }}>Les Corts</span>
-        {POINTS.map((p) => (
-          <button key={p.code} className={`map-pin ${selected === p.code ? 'on' : ''}`}
-            style={{ left: `${p.x}%`, top: `${p.y}%` }} onClick={() => onSelect(p.code)} aria-label={p.name}>
-            <Icon name={p.icon} size={selected === p.code ? 20 : 16} />
-            {selected === p.code && <span className="pin-tag">● {p.code === nearest ? 'Més proper' : 'Seleccionat'} · {dist(p)}</span>}
-          </button>
-        ))}
-        <span className="me" style={{ left: '42%', top: '52%' }} />
-      </div>
-      <div className="map-zoom">
-        <button onClick={() => setZoom(Math.min(1.6, zoom + 0.2))} aria-label="Apropar"><Icon name="plus" size={18} /></button>
-        <button onClick={() => setZoom(Math.max(1, zoom - 0.2))} aria-label="Allunyar"><Icon name="minus" size={18} /></button>
-      </div>
-      <span className="map-foot"><Icon name="arrowUp" size={12} color="#B70011" /> Punt més proper · {dist(POINTS.find((p) => p.code === nearest))}</span>
-    </div>
-  )
-}
-
-const norm = (t) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+const MapView = lazy(() => import('../components/MapView.jsx'))
+const norm = (t) => (t || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+const PAGE = 15
+const WHEN = [['all', 'Qualsevol dia'], ['today', 'Avui'], ['week', 'Propers 7 dies']]
+const dayShort = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('ca-ES', { weekday: 'short', day: 'numeric', month: 'short' })
 
 export default function Donate({ state, donor, update, go, notify }) {
   const home = [donor.district, donor.postalCode, donor.municipality].filter(Boolean).join(', ')
   const [query, setQuery] = useState(home)
-  const [me, setMe] = useState(null) // { lat, lng } si el donant comparteix la ubicació
+  const [me, setMe] = useState(null) // ubicació real del dispositiu
   const [locating, setLocating] = useState(false)
-  const point = POINTS.find((p) => p.code === state.pointCode)
+  const [when, setWhen] = useState('all')
+  const [shown, setShown] = useState(PAGE)
+  const type = DONATION_TYPES.find((t) => t.id === state.typeId)
 
-  // Distància real si hi ha ubicació; si no, l'estimada des del campus
-  const km = (p) => (me ? distanceKm(me, p) : parseFloat(p.distance) / (p.distance.endsWith(' m') ? 1000 : 1))
-  const dist = (p) => (p ? fmtKm(km(p)) : '')
+  // Origen per calcular distàncies: GPS, o el municipi / codi postal escrit
+  const origin = useMemo(() => me || placeCenter(query) || placeCenter(donor.municipality), [me, query, donor.municipality])
 
-  // Filtre per text: nom, adreça, zona o codi postal. Si no coincideix res, es mostren tots.
   const list = useMemo(() => {
+    const now = new Date()
+    const horizon = when === 'today' ? 1 : when === 'week' ? 7 : 60
+    const inWindow = (p) => openDays(p, now, 1, horizon).length > 0
+    let pts = POINTS.filter((p) => p.types.includes(state.typeId) && inWindow(p))
     const words = norm(query).split(/[\s,/]+/).filter((w) => w.length > 2)
-    const match = (p) => words.some((w) => norm(`${p.name} ${p.address} ${p.zone}`).includes(w))
-    const found = words.length ? POINTS.filter(match) : POINTS
-    return [...(found.length ? found : POINTS)].sort((a, b) => km(a) - km(b))
-  }, [query, me]) // eslint-disable-line react-hooks/exhaustive-deps
-  const nearest = list[0]?.code
+    if (!me && !placeCenter(query) && words.length) {
+      const byName = pts.filter((p) => words.some((w) => norm(`${p.name} ${p.address} ${p.municipality} ${p.comarca}`).includes(w)))
+      if (byName.length) pts = byName
+    }
+    const next = (p) => (p.kind === 'hospital' ? 0 : new Date(`${p.date}T00:00:00`).getTime())
+    return pts
+      .map((p) => ({ p, km: origin ? distanceKm(origin, p) : null }))
+      .sort((a, b) => (origin ? a.km - b.km : next(a.p) - next(b.p)))
+  }, [query, me, origin, when, state.typeId])
+
+  const point = list.find((x) => x.p.code === state.pointCode)?.p || POINTS.find((p) => p.code === state.pointCode) || list[0]?.p
+  const kmTo = (p) => (origin ? fmtKm(distanceKm(origin, p)) : '')
+  const canBook = point && point.types.includes(state.typeId) && openDays(point, new Date(), 1).length > 0
 
   const locate = () => {
     if (!navigator.geolocation) return notify('El navegador no permet la ubicació')
@@ -70,83 +52,139 @@ export default function Donate({ state, donor, update, go, notify }) {
         const here = { lat: pos.coords.latitude, lng: pos.coords.longitude }
         setMe(here)
         setQuery('La meva ubicació')
-        const closest = [...POINTS].sort((a, b) => distanceKm(here, a) - distanceKm(here, b))[0]
-        update({ pointCode: closest.code })
+        setShown(PAGE)
+        const closest = POINTS.filter((p) => p.types.includes(state.typeId))
+          .sort((a, b) => distanceKm(here, a) - distanceKm(here, b))[0]
+        if (closest) {
+          update({ pointCode: closest.code })
+          notify(`Punt més proper: ${closest.name} (${fmtKm(distanceKm(here, closest))})`)
+        }
         setLocating(false)
-        notify(`Punt més proper: ${closest.name}`)
       },
-      () => { setLocating(false); notify("No s'ha pogut obtenir la ubicació") },
-      { timeout: 10000, maximumAge: 60000 }
+      (err) => {
+        setLocating(false)
+        notify(err.code === 1 ? "Cal permetre l'accés a la ubicació al navegador" : "No s'ha pogut obtenir la ubicació")
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
     )
   }
+
+  const visible = list.slice(0, shown)
 
   return (
     <div className="content">
       <div>
         <h1 className="h-xl">Cerca el punt més proper</h1>
-        <p className="muted">Indica la teva ubicació i el tipus de donació per calcular els punts actius més propers.</p>
+        <p className="muted">Hospitals i campanyes del Banc de Sang i Teixits a tot Catalunya.</p>
       </div>
 
       <div className="panel-soft">
-        <span className="field-label">Zona, municipi o codi postal</span>
+        <span className="field-label">Municipi, comarca o codi postal</span>
         <div className="input white">
           <Icon name="pin" size={19} color="#B70011" />
-          <input value={query} onChange={(e) => { setQuery(e.target.value); setMe(null) }} placeholder="Ex.: 08028, Les Corts, Girona" />
-          <button onClick={locate} disabled={locating} aria-label="Fer servir la meva ubicació">
+          <input value={query} onChange={(e) => { setQuery(e.target.value); setMe(null); setShown(PAGE) }} placeholder="Ex.: 08028, Girona, Osona" aria-label="Municipi, comarca o codi postal" />
+          <button onClick={locate} disabled={locating} aria-label="Fer servir la meva ubicació" title="Fer servir la meva ubicació">
             <Icon name="locate" size={20} color="#B70011" />
           </button>
         </div>
+        {locating && <span className="xs muted">Obtenint la ubicació…</span>}
         <span className="field-label">Què vols donar?</span>
         <div className="types">
           {DONATION_TYPES.map((t) => (
-            <button key={t.id} className={state.typeId === t.id ? 'on' : ''} onClick={() => update({ typeId: t.id })}>
+            <button key={t.id} className={state.typeId === t.id ? 'on' : ''} onClick={() => { update({ typeId: t.id }); setShown(PAGE) }}>
               <Icon name={t.icon} size={17} /> {t.label}
             </button>
           ))}
         </div>
+        <div className="row gap6 wrap">
+          {WHEN.map(([k, label]) => <Chip key={k} tone="pill" active={when === k} onClick={() => { setWhen(k); setShown(PAGE) }}>{label}</Chip>)}
+        </div>
       </div>
 
-      <MiniMap selected={state.pointCode} onSelect={(c) => update({ pointCode: c })} dist={dist} nearest={nearest} />
+      <Suspense fallback={<div className="lf-map" style={{ height: 260 }} />}>
+        <MapView
+          points={visible.map((x) => x.p)}
+          selected={point?.code}
+          me={me}
+          origin={origin}
+          onSelect={(c) => update({ pointCode: c })}
+          fitKey={`${origin?.lat},${origin?.lng},${when},${state.typeId},${query}`}
+        />
+      </Suspense>
 
-      <Card className="featured">
-        <div className="row gap12 top">
-          <span className="point-ic"><Icon name={point.icon} size={24} /><small>{point.kind === 'mobile_unit' ? 'MÒBIL' : 'FIX'}</small></span>
-          <div className="grow">
-            <h2 className="h-lg">{point.name}</h2>
-            <Chip tone="teal">{dist(point)}</Chip>
-            <p className="muted small row gap6 top mt6"><Icon name="pin" size={15} /> {point.address}</p>
+      {point ? (
+        <Card className="featured">
+          <div className="row gap12 top">
+            <span className="point-ic"><Icon name={point.icon} size={24} /><small>{point.kind === 'hospital' ? 'FIX' : 'MÒBIL'}</small></span>
+            <div className="grow">
+              <h2 className="h-lg">{point.name}</h2>
+              <div className="row gap6 wrap">
+                <Chip tone="indigo">{KIND_LABEL[point.kind]}</Chip>
+                {origin && <Chip tone="teal">{kmTo(point)}</Chip>}
+              </div>
+              <p className="muted small row gap6 top mt6"><Icon name="pin" size={15} /> {point.address}{point.approx && ' (ubicació aproximada)'}</p>
+              {point.phone && <a className="small red strong row gap6 mt6" href={`tel:${point.phone.replace(/\s/g, '')}`}><Icon name="phone" size={14} /> {point.phone}</a>}
+            </div>
           </div>
-        </div>
-        <div className="divider" />
-        <div className="row between small">
-          {isOpenNow(point.hours)
-            ? <span className="teal strong row gap6"><i className="dot teal-bg" /> Obert ara · {point.hours}</span>
-            : <span className="muted strong row gap6"><i className="dot" /> Tancat ara · {point.hours}</span>}
-          <span className="muted row gap6"><Icon name="timer" size={15} /> Espera habitual: {point.wait}</span>
-        </div>
-        <Button icon="calendar" small onClick={() => go('booking')}>Reservar hora aquí</Button>
-      </Card>
+          <div className="divider" />
+          {point.kind === 'hospital' ? (
+            <div className="small">
+              {isOpenNow(point)
+                ? <span className="teal strong row gap6"><i className="dot teal-bg" /> Obert ara · {hoursOn(point)}</span>
+                : <span className="muted strong row gap6"><i className="dot" /> Tancat ara · Avui: {hoursOn(point)}</span>}
+              <p className="xs muted mt6">{point.hoursText}</p>
+              {point.notes?.length > 0 && (
+                <ul className="notes">{point.notes.slice(0, 3).map((n) => <li key={n}>{n}</li>)}</ul>
+              )}
+            </div>
+          ) : (
+            <div className="small">
+              <span className="strong row gap6"><Icon name="calendar" size={15} color="#B70011" /> {fmtDate(new Date(`${point.date}T12:00:00`))}</span>
+              <span className="row gap6 mt6"><Icon name="clock" size={15} color="#00655C" /> {point.slots.map((s) => `${s.from} - ${s.to}`).join(' · ') || 'Horari pendent'}</span>
+              {point.slots.some((s) => s.capacity) && (
+                <p className="xs muted mt6">Segons el BST: {point.slots.reduce((a, s) => a + (s.capacity - s.booked), 0)} places lliures de {point.slots.reduce((a, s) => a + s.capacity, 0)}</p>
+              )}
+            </div>
+          )}
+          {!point.types.includes(state.typeId) && (
+            <p className="xs red">Aquest punt no fa donacions de {type.label.toLowerCase()}.</p>
+          )}
+          <div className="btn-row">
+            <Button icon="calendar" small onClick={() => go('booking')} disabled={!canBook}>Reservar hora aquí</Button>
+            <a className="btn btn-ghost btn-sm" href={directionsUrl(point)} target="_blank" rel="noreferrer"><Icon name="globe" size={16} /> Com arribar</a>
+          </div>
+        </Card>
+      ) : (
+        <p className="center small muted">No hi ha cap punt amb aquests filtres. Prova amb un altre dia o tipus de donació.</p>
+      )}
 
       <div className="row between">
-        <h2 className="h-lg">Altres punts propers</h2>
-        <span className="muted small">{list.length} {list.length === 1 ? 'resultat' : 'disponibles'}</span>
+        <h2 className="h-lg">{origin ? 'Punts més propers' : 'Propers punts'}</h2>
+        <span className="muted small">{list.length} {list.length === 1 ? 'resultat' : 'resultats'}</span>
       </div>
-      {list.map((p) => {
-        const on = p.code === state.pointCode
+      {visible.map(({ p, km }) => {
+        const on = p.code === point?.code
         return (
           <Card key={p.code} className={`point-row ${on ? 'on' : ''}`} onClick={() => update({ pointCode: p.code })}>
             <span className={`iconbox ${on ? 'ib-solid' : 'ib-indigo'}`}><Icon name={p.icon} size={20} /></span>
             <div className="grow">
               <b>{p.name}</b>
-              <p className="small muted row gap6"><Icon name="clock" size={14} color="#00655C" /> {p.hours.replace('h', '')}</p>
+              <p className="small muted row gap6"><Icon name="clock" size={14} color="#00655C" />
+                {p.kind === 'hospital' ? `Avui: ${hoursOn(p)}` : `${dayShort(p.date)} · ${p.slots.map((s) => `${s.from}-${s.to}`).join(', ')}`}
+              </p>
             </div>
             <div className="right-col">
-              <Chip tone={on ? 'teal' : 'indigo'}>{dist(p)}</Chip>
+              {km != null && <Chip tone={on ? 'teal' : 'indigo'}>{fmtKm(km)}</Chip>}
               <span className="red small strong">{on ? 'Seleccionat' : 'Triar'} ›</span>
             </div>
           </Card>
         )
       })}
+      {list.length > shown && <Button small variant="ghost" onClick={() => setShown(shown + PAGE)}>Mostra'n més ({list.length - shown})</Button>}
+      <p className="center xs muted">
+        Punts i horaris del <a href="https://www.bancsang.net/ca/donacions/sang/on/" target="_blank" rel="noreferrer">Banc de Sang i Teixits</a>
+        {' '}· actualitzats el {new Date(POINTS_UPDATED).toLocaleDateString('ca-ES')}
+      </p>
     </div>
   )
 }

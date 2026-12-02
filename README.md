@@ -14,37 +14,43 @@ fet a partir del disseny de Figma d'**Adrian Ursu, Álvaro García i Sergi Romer
 | **Registre** | Alta de donant amb validació (edat 18–65, telèfon, codi postal) i consentiment RGPD |
 | **Recuperar accés** | Enllaç per correu per crear una contrasenya nova |
 | **Inici** | Grup sanguini, nivell, període de descans, **QR real** amb JSON i propera cita |
-| **Donar** | Cerca per text o **geolocalització**, distàncies reals, horari obert/tancat i tipus de donació |
-| **Reserva d'hora** | 5 dies, franges amb **places reals** (2 per franja), respecta el període de descans |
-| **Confirmació** | Resum, QR de la cita, **registre JSON** i cancel·lació |
+| **Donar** | **Tots els punts reals del BST** (hospitals i campanyes) en un **mapa d'OpenStreetMap**, **geolocalització** del mòbil, distàncies reals, horaris i avisos, filtres per dia i tipus de donació, «Com arribar» |
+| **Reserva d'hora** | Dies i franges segons l'**horari real** de cada punt (o el dia de la campanya), places limitades (2 per franja), respecta el període de descans |
+| **Confirmació** | Resum, QR de la cita, **registre HL7 FHIR R4** i cancel·lació |
 | **Comunitat** | Fòrum amb **valoracions d'1 a 5 estrelles**, filtres per zona i per data |
 | **Impacte** | Mil·lilitres, punts i nivell calculats amb les donacions reals |
 | **Perfil** | Carnet digital, **edició de dades**, renovar el QR, exportació i tancar sessió |
-| **Historial** | Donacions completades i **exportació JSON** (total o per donació) |
+| **Historial** | Donacions completades i **exportació FHIR R4** (total o per donació) |
 
-## Registre de donacions en JSON
+## Punts de donació reals
 
-Perquè la informació de l'app es pugui importar als sistemes actuals del BST sense
-feina manual, l'app genera dos tipus de registre:
+Els punts surten del web oficial del BST ([bancsang.net](https://www.bancsang.net/ca/donacions/sang/on/)):
 
-- **`appointment`**: es crea en confirmar una reserva d'hora.
-- **`donation_history`**: historial de donacions completades, sencer o d'una sola donació.
+- Els **13 hospitals amb espai de donació**, amb l'adreça, el telèfon, l'horari (interpretat del text del BST),
+  els avisos puntuals (festius, horaris reduïts) i els dies oberts del calendari de reserves.
+  Els punts tancats (com Bellvitge, tancat permanentment) es mostren però no es poden reservar.
+- **Totes les campanyes del calendari de recollida** (unitats mòbils i punts als municipis, també a Andorra),
+  amb la data, les franges horàries i les places lliures que publica el BST.
+- **Coordenades** de cada punt amb OpenStreetMap (Nominatim); si una adreça no es troba, s'indica com a
+  «ubicació aproximada».
 
-Es poden **descarregar** com a fitxer `.json` o **copiar** al porta-retalls.
+`npm run sync:points` ho torna a descarregar i ho desa a [`src/data/points.json`](src/data/points.json)
+(amb una memòria cau de coordenades a `scripts/geocache.json`). El flux de GitHub Actions ho executa a cada
+publicació; si el web del BST no respon, es publica la còpia anterior.
+`npm run build:sql` regenera la llista d'hospitals de la migració 004.
 
-Característiques del format:
+## Registres per als sistemes del BST: HL7 FHIR R4
 
-- Claus en `snake_case` i valors codificats (`whole_blood`, `plasma`, `platelets`, `tissue_marrow`).
-- Dates en ISO 8601, telèfons en E.164 i grup sanguini separat en ABO i Rh.
-- Versió explícita (`schema_version`) per poder evolucionar-lo sense trencar integracions.
-- Camp `isbt128_donation_id` reservat per a l'identificador ISBT 128 que assigna el BST.
+Totes les exportacions fan servir **HL7 FHIR R4**, l'estàndard d'interoperabilitat sanitària:
+un `Bundle` de tipus `transaction` que es pot enviar tal qual a un servidor FHIR i que no duplica registres
+(actualitzacions condicionals per identificador).
 
-L'esquema complet (JSON Schema 2020-12) és a
-[`docs/bst-donation-record.schema.json`](docs/bst-donation-record.schema.json),
-i la generació a [`src/lib/bstRecord.js`](src/lib/bstRecord.js).
+- Donant → `Patient` · grup sanguini → `Observation` (LOINC 882-1 + SNOMED CT)
+- Punt → `Location` (coordenades, adreça, horari) · cita → `Appointment`
+- Donació feta → `Encounter` + `Procedure` (SNOMED CT: sang total, plasmafèresi, plaquetofèresi; volum en UCUM)
 
-> El format és una proposta: caldria validar els noms de camps i codis de centre
-> amb l'equip tècnic del BST abans d'una integració real.
+Detalls, codis i punts pendents d'acordar amb el BST: [`docs/FHIR.md`](docs/FHIR.md).
+Generació: [`src/lib/fhir.js`](src/lib/fhir.js). Cada Bundle es valida a les proves contra l'esquema oficial de FHIR R4.
 
 ## Valoracions al fòrum
 
@@ -132,6 +138,10 @@ L'app i el backoffice tenen **sessions separades**: es poden tenir oberts alhora
    i afegeix-la (i `http://localhost:5173`) a *Redirect URLs*, perquè funcioni «Has oblidat la clau?».
 3. Recarrega l'app: passa sola al mode real.
 
+Si la base de dades ja tenia aplicades les migracions 002 i 003, per als punts reals n'hi ha prou amb
+[`supabase/migrations/004_punts_reals.sql`](supabase/migrations/004_punts_reals.sql)
+(hospitals reals, campanyes i registre FHIR a cada cita). `TOT_EN_UN.sql` ja la inclou.
+
 Per donar d'alta més personal:
 
 ```sql
@@ -151,13 +161,18 @@ hi ha connexió; les dades de Supabase no es desen mai al dispositiu.
 
 ```bash
 npm test           # unitàries + base de dades (s'executen també a cada publicació)
-npm run test:e2e   # flux complet amb Chrome contra http://localhost:4173 (npm run build && npx vite preview)
+npm run test:ui    # pantalles reals amb Chrome, sense backend: mapa, geolocalització, reserves i FHIR
+npm run test:e2e   # flux complet amb Chrome contra http://localhost:4173 (necessita el mode demo)
 ```
 
 - **Unitàries** ([`tests/unit.test.mjs`](tests/unit.test.mjs)): punts i nivells, període de descans, validacions,
-  horaris, distàncies, QR (es genera i es torna a llegir amb el logo al mig) i registres JSON contra l'esquema.
+  horaris reals del BST, punts i campanyes, distàncies, QR (es genera i es torna a llegir amb el logo al mig)
+  i registres **FHIR R4 validats contra l'esquema oficial d'HL7**.
 - **Base de dades** ([`tests/db.test.mjs`](tests/db.test.mjs)): executa el SQL en un PostgreSQL en memòria i comprova
-  la seguretat (RLS), places per franja, període de descans, QR falsos i tancament de cites.
+  la seguretat (RLS), places per franja, període de descans, QR falsos, tancament de cites, reserves en campanyes
+  i punts tancats.
+- **Interfície** ([`tests/ui.mjs`](tests/ui.mjs)): el mapa amb rajoles reals, la ubicació (simulada a Girona),
+  la cerca per municipi, una reserva en un hospital i en una campanya, i el FHIR resultant.
 - **E2E** ([`tests/e2e.mjs`](tests/e2e.mjs)): login, reserva, QR, escàner del backoffice, cancel·lació, fòrum i perfil.
 
 ## Executar en local

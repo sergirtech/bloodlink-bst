@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import Icon from './components/Icon.jsx'
 import { Avatar } from './components/ui.jsx'
-import { CENTERS } from './data.js'
+import { POINTS, distanceKm, placeCenter, pointByCode } from './data.js'
 import { CONFIGURED, donorApi as api } from './lib/db.js'
 import { nextEligibleDate } from './lib/donor.js'
 import { fmtDate, fmtDateTime } from './lib/dates.js'
@@ -144,12 +144,19 @@ function DonorApp() {
 }
 
 /* ───────── App amb sessió iniciada ───────── */
+function initialPoint(donor) {
+  if (POINTS.some((p) => p.code === donor?.referenceCenterCode)) return donor.referenceCenterCode
+  const here = placeCenter(donor?.municipality || '')
+  const hospitals = POINTS.filter((p) => p.kind === 'hospital')
+  return here ? [...hospitals].sort((a, b) => distanceKm(here, a) - distanceKm(here, b))[0]?.code || 'BST-HCB' : 'BST-HCB'
+}
+
 function DonorSession({ notify, toast }) {
   const [screen, setScreen] = useState('home')
   const [bellOpen, setBellOpen] = useState(false)
   const [seen, setSeen] = useState(() => localStorage.getItem('bst-notif-seen') || '')
   const [state, setState] = useState({
-    donor: null, typeId: 'whole_blood', pointCode: 'BST-MOB-UPC',
+    donor: null, typeId: 'whole_blood', pointCode: 'BST-HCB',
     appointment: null, appointments: [], posts: [], donations: [], loading: true, error: null,
   })
 
@@ -164,9 +171,8 @@ function DonorSession({ notify, toast }) {
       setState((st) => ({
         ...st, donor, posts, donations, appointments,
         appointment: pickAppointment(appointments, st.appointment),
-        // La primera vegada, el punt seleccionat és el centre de referència (si és al mapa)
-        pointCode: st.loading && CENTERS.some((c) => c.code === donor?.referenceCenterCode && c.x != null)
-          ? donor.referenceCenterCode : st.pointCode,
+        // La primera vegada, el punt seleccionat és el centre de referència o el més proper al seu municipi
+        pointCode: st.loading ? initialPoint(donor) : st.pointCode,
         loading: false, error: null,
       }))
     } catch (e) {
@@ -258,7 +264,7 @@ function useNotifications(state) {
     const active = a && ACTIVE.includes(a.status)
     if (active) {
       const hours = (new Date(a.start) - Date.now()) / 3600e3
-      const c = CENTERS.find((x) => x.code === a.pointCode)
+      const c = pointByCode(a.pointCode)
       out.push(hours < 48
         ? { id: `rem-${a.id}`, icon: 'calendar', tone: 'teal', title: 'Recordatori de cita', text: `${fmtDateTime(a.start)} · ${c?.name}. Porta el DNI i el QR.`, to: 'confirm' }
         : { id: `appt-${a.id}`, icon: 'calendar', tone: 'indigo', title: 'Cita programada', text: `${fmtDateTime(a.start)} · ${c?.name}`, to: 'confirm' })

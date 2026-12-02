@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react'
 import Icon from '../components/Icon.jsx'
 import { Card, Chip } from '../components/ui.jsx'
 import JsonViewer from '../components/JsonViewer.jsx'
-import { DONATION_TYPES, CENTERS as POINTS } from '../data.js'
-import { donationHistoryRecord } from '../lib/bstRecord.js'
+import { DONATION_TYPES, pointByCode } from '../data.js'
+import { bundleSummary, donorHistoryBundle } from '../lib/fhir.js'
 import { fmtDate } from '../lib/dates.js'
 
 const TONE = { whole_blood: 'red', plasma: 'amber', platelets: 'teal', tissue_marrow: 'indigo' }
@@ -12,7 +12,7 @@ export default function History({ state, donor, go, notify }) {
   const [selected, setSelected] = useState(null)
   // El JSON es regenera amb la selecció: tot l'historial o una sola donació
   const record = useMemo(
-    () => donationHistoryRecord(selected ? state.donations.filter((d) => d.id === selected) : state.donations, donor),
+    () => donorHistoryBundle(donor, selected ? state.donations.filter((d) => d.id === selected) : state.donations, pointByCode),
     [selected, state.donations, donor]
   )
 
@@ -27,7 +27,7 @@ export default function History({ state, donor, go, notify }) {
       {state.donations.length === 0 && <p className="center muted">Encara no tens donacions registrades. Quan el BST registri la primera, apareixerà aquí.</p>}
       {state.donations.map((d) => {
         const t = DONATION_TYPES.find((x) => x.id === d.type)
-        const p = POINTS.find((x) => x.code === d.center)
+        const p = pointByCode(d.center)
         const on = selected === d.id
         return (
           <Card key={d.id} className={`point-row ${on ? 'on' : ''}`} onClick={() => setSelected(on ? null : d.id)}>
@@ -44,10 +44,10 @@ export default function History({ state, donor, go, notify }) {
       <JsonViewer
         data={record}
         notify={notify}
-        title={selected ? `Donació ${selected}` : 'Historial complet (JSON)'}
-        filename={selected ? `${selected}.json` : `${donor.id}-historial.json`}
+        title={selected ? `Donació ${selected} (FHIR R4)` : 'Historial complet (FHIR R4)'}
+        filename={selected ? `${selected}.fhir.json` : `${donor.id}-historial.fhir.json`}
       />
-      <p className="xs muted center">Format «donation_history» v1.0 · esquema a docs/bst-donation-record.schema.json</p>
+      <p className="xs muted center">HL7 FHIR R4 · Bundle de tipus transaction ({bundleSummary(record)}) · SNOMED CT i LOINC</p>
     </div>
   )
 }

@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
-import { CENTERS, ZONES } from '../data.js'
+import { HOSPITALS, ZONES } from '../data.js'
 import { BLOOD_GROUPS, ageError, emailOk, phoneOk, postalOk } from '../lib/donor.js'
 
 const EMPTY = {
   fullName: '', email: '', password: '', password2: '', birthDate: '', phone: '', bloodGroup: '',
-  postalCode: '', municipality: '', district: '', zone: ZONES[0], referenceCenterCode: 'BST-HCB',
+  postalCode: '', municipality: '', district: '', zone: 'Barcelonès', referenceCenterCode: 'BST-HCB',
 }
 
 export default function Register({ api, go }) {
@@ -116,7 +116,7 @@ export default function Register({ api, go }) {
         <div className="input select">
           <Icon name="building" size={19} />
           <select id="center" value={f.referenceCenterCode} onChange={set('referenceCenterCode')}>
-            {CENTERS.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+            {HOSPITALS.filter((c) => !c.closed).map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
           </select>
         </div>
       </div>

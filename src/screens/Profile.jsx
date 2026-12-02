@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import Icon from '../components/Icon.jsx'
 import { Button, Card, Avatar } from '../components/ui.jsx'
-import { CENTERS, ZONES } from '../data.js'
+import { HOSPITALS, ZONES, normalizeZone, pointByCode } from '../data.js'
 import { BLOOD_GROUPS, age, bloodLabel, levelInfo, nextEligibleDate, phoneOk, postalOk } from '../lib/donor.js'
 import { fmtDate } from '../lib/dates.js'
 import { DEMO_AUTH } from '../lib/db.js'
 
 export default function Profile({ state, donor, api, go, notify, refresh, signOut }) {
   const [editing, setEditing] = useState(false)
-  const [form, setForm] = useState(donor)
+  const withZone = (d) => ({ ...d, zone: normalizeZone(d.zone) || 'Barcelonès' })
+  const [form, setForm] = useState(() => withZone(donor))
   const [saving, setSaving] = useState(false)
   const [rotating, setRotating] = useState(false)
 
@@ -19,7 +20,7 @@ export default function Profile({ state, donor, api, go, notify, refresh, signOu
   const blood = bloodLabel(donor.bloodGroup)
   const { level } = levelInfo(state.donations)
   const next = nextEligibleDate(state.donations)
-  const center = CENTERS.find((c) => c.code === donor.referenceCenterCode)
+  const center = pointByCode(donor.referenceCenterCode)
   const years = age(donor.birthDate)
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
@@ -130,7 +131,7 @@ export default function Profile({ state, donor, api, go, notify, refresh, signOu
 
       <div className="row between">
         <h2 className="h-lg">Dades personals</h2>
-        {!editing && <button className="link red small strong row gap4" onClick={() => { setForm(donor); setEditing(true) }}><Icon name="pencil" size={14} /> Editar</button>}
+        {!editing && <button className="link red small strong row gap4" onClick={() => { setForm(withZone(donor)); setEditing(true) }}><Icon name="pencil" size={14} /> Editar</button>}
       </div>
 
       {editing ? (
@@ -154,7 +155,7 @@ export default function Profile({ state, donor, api, go, notify, refresh, signOu
           </Field>
           <Field label="Centre de referència">
             <select value={form.referenceCenterCode || ''} onChange={set('referenceCenterCode')}>
-              {CENTERS.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+              {HOSPITALS.filter((c) => !c.closed || c.code === form.referenceCenterCode).map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
             </select>
           </Field>
           <p className="xs muted">El correu ({donor.email}) és el del teu compte i no es pot canviar des d'aquí.</p>
@@ -167,7 +168,7 @@ export default function Profile({ state, donor, api, go, notify, refresh, signOu
             ['mail', 'Correu electrònic', donor.email],
             ['phone', 'Telèfon mòbil', donor.phone || 'Sense indicar'],
             ['cake', 'Data de naixement', donor.birthDate ? `${fmtDate(new Date(donor.birthDate))} (${years} anys)` : 'Sense indicar'],
-            ['pin', 'Municipi / Zona habitual', [donor.municipality, donor.district && `(${donor.district})`].filter(Boolean).join(' ') || donor.zone || 'Sense indicar'],
+            ['pin', 'Municipi / Zona habitual', [donor.municipality, donor.district && `(${donor.district})`].filter(Boolean).join(' ') || normalizeZone(donor.zone) || 'Sense indicar'],
             ['building', 'Centre de donació de referència', center?.name || 'Sense indicar'],
           ].map(([ic, l, v], i) => (
             <div className="list-row" key={l}>

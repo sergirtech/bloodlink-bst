@@ -2,7 +2,8 @@ import { useState } from 'react'
 import Icon from '../components/Icon.jsx'
 import { Button, Card, Chip } from '../components/ui.jsx'
 import JsonViewer from '../components/JsonViewer.jsx'
-import { DONATION_TYPES, CENTERS as POINTS } from '../data.js'
+import { DONATION_TYPES, pointByCode } from '../data.js'
+import { appointmentBundle, bundleSummary } from '../lib/fhir.js'
 import { fmtDateTime } from '../lib/dates.js'
 import QRCode from '../components/QRCode.jsx'
 import { qrPayload } from '../lib/db.js'
@@ -39,8 +40,14 @@ export default function Confirmation({ state, donor, api, update, go, notify, re
       setBusy(false)
     }
   }
-  const point = POINTS.find((p) => p.code === appt.pointCode)
+  const point = pointByCode(appt.pointCode) || { name: appt.pointCode, address: '' }
   const type = DONATION_TYPES.find((t) => t.id === appt.typeId)
+  // Registre FHIR sempre al dia (estat actual de la cita)
+  const fhir = appointmentBundle({
+    donor, point: pointByCode(appt.pointCode),
+    appt: { id: appt.id, typeId: appt.typeId, start: appt.start, minutes: type.minutes, status: appt.status, created: appt.createdAt },
+    contact: { name: appt.donorName, phone: appt.phone, email: appt.email },
+  })
 
   return (
     <div className="content">
@@ -71,10 +78,10 @@ export default function Confirmation({ state, donor, api, update, go, notify, re
 
       <div className="info indigo-soft row gap10 top">
         <Icon name="building" size={18} color="#3B4BA0" />
-        <span className="small">Aquest registre s'envia al BST en format JSON estàndard perquè els seus sistemes actuals el puguin importar sense cap canvi manual.</span>
+        <span className="small">Registre en l'estàndard sanitari <b>HL7 FHIR R4</b> ({bundleSummary(fhir)}): els sistemes del BST el poden importar directament.</span>
       </div>
 
-      <JsonViewer data={appt.record} filename={`${appt.id}.json`} notify={notify} title="Registre de cita (JSON)" />
+      <JsonViewer data={fhir} filename={`${appt.id}.fhir.json`} notify={notify} title="Registre de cita (FHIR R4)" />
 
       <Button icon="dropFill" onClick={() => go('home')}>Tornar a l'inici</Button>
       {appt.status === 'scheduled' && (confirming ? (

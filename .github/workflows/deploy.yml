@@ -21,9 +21,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
+      # Punts de donació i campanyes del BST (si el web no respon, es manté la còpia del repositori)
+      - name: Sincronitzar punts de donació
+        run: npm run sync:points || echo "::warning::No s'han pogut actualitzar els punts del BST; es publica la còpia anterior"
       # Si alguna prova falla, no es publica
       - run: npm test
       - run: npm run build

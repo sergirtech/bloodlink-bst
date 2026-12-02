@@ -379,3 +379,18 @@ label.bo-btn { cursor: pointer; }
 .scan-manual textarea { width: 100%; margin: 8px 0; border-radius: 10px; border: 1px solid var(--line); padding: 10px; font-family: ui-monospace, monospace; font-size: 12px; }
 .scan-ok { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--teal-50); color: var(--teal); font-weight: 700; font-size: 14px; }
 .scan-appt { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 12px; background: var(--indigo-50); }
+
+/* ── Mapa real (Leaflet + OpenStreetMap) ── */
+.lf-map { width: 100%; border-radius: 16px; overflow: hidden; box-shadow: var(--shadow); z-index: 0; background: #E9EEF3; }
+.lf-map .leaflet-control-attribution { font-size: 9px; }
+.lf-pin { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 3px solid var(--red); color: var(--red); font: 800 10px/1 'Plus Jakarta Sans', sans-serif; box-shadow: 0 2px 6px rgba(0,0,0,.25); box-sizing: border-box; }
+.lf-pin.hospital { background: var(--red); color: #fff; border-color: #fff; }
+.lf-pin.on { width: 30px; height: 30px; background: var(--red); color: #fff; border: 3px solid #fff; box-shadow: 0 0 0 4px rgba(183,0,17,.25), 0 4px 10px rgba(0,0,0,.3); font-size: 13px; }
+.lf-tag { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); background: var(--red); color: #fff; font: 700 10px/1.2 'Plus Jakarta Sans', sans-serif; padding: 4px 8px; border-radius: 99px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.lf-me { display: block; width: 16px; height: 16px; border-radius: 50%; background: #2563EB; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(37,99,235,.25); box-sizing: border-box; }
+.btn-row { display: flex; gap: 8px; }
+.btn-row > .btn { flex: 1; width: auto; }
+a.btn { text-decoration: none; }
+.notes { margin: 8px 0 0; padding-left: 16px; font-size: 12px; color: #92400E; display: grid; gap: 3px; }
+.mt6.row, a.row { display: flex; }
+.info.amber-soft { background: #FFFBEB; color: #78350F; border: 1px solid #FDE68A; }

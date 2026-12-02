@@ -1,25 +1,26 @@
 // Proves unitàries (sense navegador ni base de dades): npm run test:unit
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
 import QR from 'qrcode'
 import jsQR from 'jsqr'
 import { PNG } from 'pngjs'
-import Ajv from 'ajv/dist/2020.js'
-import addFormats from 'ajv-formats'
+import FhirValidator from '@asymmetrik/fhir-json-schema-validator'
 
 import { levelInfo, nextEligibleDate, bloodLabel, initials, age, ageError, phoneOk, emailOk, postalOk, WAIT_DAYS } from '../src/lib/donor.js'
 import { qrPayload, parseQr } from '../src/lib/qr.js'
-import { appointmentRecord, donationHistoryRecord } from '../src/lib/bstRecord.js'
-import { isOpenNow, distanceKm, fmtKm, POINTS } from '../src/data.js'
+import { appointmentBundle, appointmentsBundle, donationsBundle, donorHistoryBundle, PENDING_ID, SYSTEM } from '../src/lib/fhir.js'
+import { parseSchedule, intervalsOn, isOpenAt } from '../src/lib/schedule.js'
+import {
+  HOSPITALS, CAMPAIGNS, CENTERS, pointByCode, bookablePoints, openDays, hoursOn, distanceKm, fmtKm, placeCenter, normalizeZone, ZONES,
+} from '../src/data.js'
 import { nextDays, fmtDate } from '../src/lib/dates.js'
 
 const daysAgo = (n) => new Date(Date.now() - n * 86400e3).toISOString()
-const DONOR = {
+const DONOR = Object.freeze({
   id: 'BST-10001', fullName: 'Laia Rovira Puig', bloodGroup: '0-', birthDate: '2000-05-01', email: 'laia@exemple.cat',
   phone: '600 11 22 33', municipality: 'Barcelona', district: 'Les Corts', postalCode: '08028', referenceCenterCode: 'BST-HCB',
   qrToken: '3f6c1e2a-9b7d-4c1e-8f2a-5d6e7f8a9b0c',
-}
+})
 
 /* ───── Regles del donant ───── */
 test('punts i nivells', () => {
@@ -61,20 +62,72 @@ test('validacions de formulari', () => {
   assert.ok(!postalOk('828'))
 })
 
-/* ───── Punts de donació i dates ───── */
-test('horari obert/tancat', () => {
-  const at = (d, h, m) => { const x = new Date(2026, 11, d, h, m); return x }
-  assert.ok(isOpenNow('09:00 - 20:30h', at(1, 10, 0))) // dimarts
-  assert.ok(!isOpenNow('09:00 - 20:30h', at(1, 20, 30)))
-  assert.ok(!isOpenNow('09:00 - 20:30h', at(6, 12, 0))) // diumenge
+/* ───── Horaris reals del BST ───── */
+test('interpreta els horaris publicats pel BST', () => {
+  const cl = parseSchedule('Dilluns a divendres de 8.30 a 21 h. Dissabtes de 10 a 20 h. Diumenge i festius, tancat.')
+  assert.deepEqual(cl[1], [['08:30', '21:00']])
+  assert.deepEqual(cl[6], [['10:00', '20:00']])
+  assert.equal(cl[0], undefined)
+  const sp = parseSchedule('De dilluns a divendres de 9 a 20 h. Dissabtes de 9 a 14 i de 16 a 20 h. Diumenge i festius, tancat.')
+  assert.deepEqual(sp[6], [['09:00', '14:00'], ['16:00', '20:00']])
+  const tr = parseSchedule('Nou horari: obert dilluns de 16h a 20h i dimarts, dimecres, dijous i divendres de 9 a 14h i de 16 a 20h.')
+  assert.deepEqual(tr[1], [['16:00', '20:00']])
+  assert.deepEqual(tr[3], [['09:00', '14:00'], ['16:00', '20:00']])
+  const j23 = parseSchedule('De dimarts a dissabte de 9 a 14 hores. Les tardes de dilluns, dimecres i divendres de 16 a 20 hores.')
+  assert.deepEqual(j23[1], [['16:00', '20:00']])
+  assert.deepEqual(j23[3], [['09:00', '14:00'], ['16:00', '20:00']])
+  assert.deepEqual(j23[6], [['09:00', '14:00']])
+  assert.deepEqual(parseSchedule('Dijous laborables de 9 a 14 i de 15 a 19h.'), { 4: [['09:00', '14:00'], ['15:00', '19:00']] })
 })
 
-test('distàncies', () => {
-  const [upc, clinic] = POINTS
-  const km = distanceKm(upc, clinic)
-  assert.ok(km > 2.5 && km < 4, `UPC–Clínic ${km}`)
+test("obert/tancat segons l'horari i el calendari del BST", () => {
+  const h = { kind: 'hospital', schedule: { 2: [['09:00', '20:30']] }, openDays: ['2026-12-01', '2026-12-15'] }
+  assert.ok(isOpenAt(h, new Date(2026, 11, 1, 10, 0))) // dimarts obert
+  assert.ok(!isOpenAt(h, new Date(2026, 11, 1, 20, 30)))
+  assert.deepEqual(intervalsOn(h, new Date(2026, 11, 8)), []) // dimarts que el BST no obre (festiu)
+  assert.deepEqual(intervalsOn(h, new Date(2027, 0, 5)), [['09:00', '20:30']]) // més enllà del calendari publicat
+  const c = { kind: 'campaign', date: '2026-12-05', slots: [{ from: '10:00', to: '14:00' }] }
+  assert.ok(isOpenAt(c, new Date(2026, 11, 5, 12, 0)))
+  assert.ok(!isOpenAt(c, new Date(2026, 11, 6, 12, 0)))
+  assert.equal(openDays(c, new Date(2026, 11, 1)).length, 1)
+  assert.equal(openDays(c, new Date(2026, 11, 7)).length, 0)
+})
+
+/* ───── Punts de donació reals ───── */
+test('hospitals del BST amb coordenades i horari', () => {
+  assert.ok(HOSPITALS.length >= 12, `${HOSPITALS.length} hospitals`)
+  for (const h of HOSPITALS) {
+    assert.ok(h.lat > 40.5 && h.lat < 42.9 && h.lng > 0.1 && h.lng < 3.4, `${h.name} fora de Catalunya`)
+    if (!h.closed) assert.ok(Object.keys(h.schedule).length > 0, `${h.name} sense horari`)
+  }
+  const clinic = pointByCode('BST-HCB')
+  assert.match(clinic.name, /Clínic/)
+  assert.match(hoursOn(clinic, new Date(2026, 11, 2)), /\d{2}:\d{2} - \d{2}:\d{2}|Tancat/)
+  assert.ok(!bookablePoints().some((p) => p.closed), 'no es pot reservar en un punt tancat')
+})
+
+test('campanyes del calendari del BST', () => {
+  assert.ok(CAMPAIGNS.length > 50, `${CAMPAIGNS.length} campanyes`)
+  const located = CAMPAIGNS.filter((c) => c.lat != null)
+  assert.ok(located.length / CAMPAIGNS.length > 0.95, 'gairebé totes geolocalitzades')
+  for (const c of CAMPAIGNS) {
+    assert.match(c.code, /^BST-C\d+-\d{8}/)
+    assert.match(c.date, /^\d{4}-\d{2}-\d{2}$/)
+    assert.ok(c.types.includes('whole_blood'))
+  }
+  assert.equal(new Set(CENTERS.map((c) => c.code)).size, CENTERS.length, 'codis únics')
+})
+
+test('distàncies, zones i cerca per municipi', () => {
+  const km = distanceKm(pointByCode('BST-HCB'), pointByCode('BST-HSP'))
+  assert.ok(km > 1.5 && km < 5, `Clínic–Sant Pau ${km}`)
   assert.equal(fmtKm(0.3), '300 m')
   assert.equal(fmtKm(1.84), '1.8 km')
+  const girona = placeCenter('Girona')
+  assert.ok(girona && distanceKm(girona, pointByCode('BST-TRU')) < 15, 'Girona → Trueta')
+  assert.equal(normalizeZone('Barcelona - Barcelonès'), 'Barcelonès')
+  assert.equal(normalizeZone('Vallès Occ.'), 'Vallès Occidental')
+  assert.equal(ZONES.length, 43)
 })
 
 test('dies laborables i format de data', () => {
@@ -115,32 +168,85 @@ test('el QR generat es llegeix amb el lector del backoffice (amb el logo al mig)
   assert.equal(jsQR(new Uint8ClampedArray(data), w, h)?.data, payload)
 })
 
-/* ───── Registres JSON per al BST ───── */
-const schema = JSON.parse(fs.readFileSync(new URL('../docs/bst-donation-record.schema.json', import.meta.url), 'utf8'))
-const ajv = new Ajv({ allErrors: true, strict: false })
-addFormats(ajv)
-const validate = ajv.compile(schema)
-const valid = (rec) => validate(rec) || assert.fail(ajv.errorsText(validate.errors))
+/* ───── Registres FHIR R4 per al BST ───── */
+const fhir = new FhirValidator()
+const valid = (resource) => {
+  const errors = fhir.validate(resource)
+  assert.deepEqual(errors, [], JSON.stringify(errors?.slice(0, 3), null, 1))
+}
+// Totes les referències internes (urn:uuid) apunten a una entrada del Bundle
+const refsResolve = (b) => {
+  const urls = new Set(b.entry.map((e) => e.fullUrl))
+  const refs = JSON.stringify(b).match(/"reference":"(urn:uuid:[^"]+)"/g) || []
+  for (const r of refs) assert.ok(urls.has(r.slice(13, -1)), `referència trencada ${r}`)
+}
+const types = (b) => b.entry.map((e) => e.resource.resourceType)
 
-test('registre de cita compleix l\'esquema', () => {
-  const rec = appointmentRecord({
-    donor: DONOR, typeId: 'plasma', pointCode: 'BST-HCB', start: new Date(Date.now() + 86400e3),
-    contact: { name: DONOR.fullName, phone: DONOR.phone, email: DONOR.email },
-  })
-  rec.appointment.appointment_id = 'CITA-2026-123456' // el posa la base de dades
-  valid(rec)
-  assert.equal(rec.donor.contact.phone_e164, '+34600112233')
-  assert.deepEqual(rec.donor.blood_group, { abo: 'O', rh: 'negative' })
+test('el validador FHIR detecta errors', () => {
+  assert.ok(fhir.validate({ resourceType: 'Patient', inventat: 1 }).length > 0)
+  assert.ok(fhir.validate({ resourceType: 'Appointment', status: 'reservada', participant: [] }).length > 0)
 })
 
-test('historial (d\'un donant i export del BST) compleix l\'esquema', () => {
+test('cita en FHIR R4 (Bundle transaction vàlid)', () => {
+  const point = pointByCode('BST-HCB')
+  const b = appointmentBundle({ donor: DONOR, point, contact: { name: DONOR.fullName, phone: DONOR.phone, email: DONOR.email },
+    appt: { typeId: 'plasma', start: new Date(Date.now() + 86400e3), minutes: 45, status: 'scheduled' } })
+  valid(b)
+  refsResolve(b)
+  assert.equal(b.type, 'transaction')
+  assert.deepEqual(types(b), ['Patient', 'Location', 'Appointment', 'Observation'])
+  const [pat, loc, ap, obs] = b.entry.map((e) => e.resource)
+  assert.equal(pat.identifier[0].value, 'BST-10001')
+  assert.equal(pat.telecom[0].value, '+34600112233')
+  assert.equal(loc.position.latitude, point.lat)
+  assert.equal(ap.status, 'booked')
+  assert.equal(ap.identifier[0].value, PENDING_ID) // el posa la base de dades
+  assert.equal(ap.serviceType[0].coding[0].code, '20720000') // SNOMED CT: plasmafèresi
+  assert.equal(obs.code.coding[0].code, '882-1') // LOINC: grup ABO i Rh
+  assert.equal(obs.valueCodeableConcept.coding[0].code, '278148006') // SNOMED CT: O Rh(D) negatiu
+  assert.equal(b.entry[2].request.url, `Appointment?identifier=${SYSTEM.appointment}|${PENDING_ID}`)
+})
+
+test('cita en una campanya (unitat mòbil) i estats', () => {
+  const camp = CAMPAIGNS.find((c) => c.kind === 'mobile_unit') || CAMPAIGNS[0]
+  for (const [status, fhirStatus] of [['checked_in', 'arrived'], ['completed', 'fulfilled'], ['cancelled', 'cancelled'], ['no_show', 'noshow']]) {
+    const b = appointmentBundle({ donor: { ...DONOR, bloodGroup: null }, point: camp,
+      appt: { id: 'CITA-2026-123456', typeId: 'whole_blood', start: `${camp.date}T09:00:00Z`, minutes: 30, status, created: new Date() } })
+    valid(b)
+    assert.equal(b.entry.find((e) => e.resource.resourceType === 'Appointment').resource.status, fhirStatus)
+  }
+})
+
+test('historial i exportació de donacions en FHIR R4', () => {
   const donations = [
-    { id: 'DON-2026-1201001', donorId: DONOR.id, type: 'whole_blood', date: new Date().toISOString(), volume: 450, center: 'BST-HCB', appointmentId: null },
-    { id: 'DON-2026-1201002', donorId: 'BST-10002', type: 'tissue_marrow', date: new Date().toISOString(), volume: null, center: 'BST-TRU', appointmentId: 'CITA-2026-1' },
+    { id: 'DON-2026-1201001', donorId: DONOR.id, type: 'whole_blood', date: new Date().toISOString(), volume: 450, center: 'BST-HCB', appointmentId: 'CITA-2026-123456' },
+    { id: 'DON-2026-1201002', donorId: DONOR.id, type: 'tissue_marrow', date: new Date().toISOString(), volume: null, center: 'BST-TRU', appointmentId: null },
+    { id: 'DON-2023-020903', donorId: 'BST-84920', type: 'platelets', date: '2023-02-09T08:30:00Z', volume: 250, center: 'BST-MOB-UPC', appointmentId: null },
   ]
-  const mine = donationHistoryRecord(donations.slice(0, 1), DONOR)
+  const mine = donorHistoryBundle(DONOR, donations.slice(0, 2), pointByCode)
   valid(mine)
-  assert.equal(mine.summary.total_volume_ml, 450)
-  valid(donationHistoryRecord(donations, null))
-  valid(donationHistoryRecord([], { ...DONOR, bloodGroup: null, birthDate: null }))
+  refsResolve(mine)
+  assert.equal(types(mine).filter((t) => t === 'Patient').length, 1)
+  const proc = mine.entry.find((e) => e.resource.resourceType === 'Procedure').resource
+  assert.equal(proc.code.coding[0].code, '25179006') // SNOMED CT: extracció de sang total
+  assert.deepEqual(proc.extension[0].valueQuantity, { value: 450, unit: 'mL', system: 'http://unitsofmeasure.org', code: 'mL' })
+  const all = donationsBundle(donations, { pointOf: pointByCode })
+  valid(all)
+  refsResolve(all)
+  assert.equal(types(all).filter((t) => t === 'Procedure').length, 3)
+  assert.equal(types(all).filter((t) => t === 'Encounter').length, 3)
+  valid(donorHistoryBundle(DONOR, [], pointByCode))
+})
+
+test('exportació de cites del backoffice en FHIR R4', () => {
+  const appts = [
+    { id: 'CITA-2026-1', donorId: 'BST-1', donorName: 'Laia Rovira', phone: '600111222', email: 'l@x.cat', typeId: 'plasma', pointCode: 'BST-HCB', start: new Date().toISOString(), status: 'scheduled' },
+    { id: 'CITA-2026-2', donorId: 'BST-1', donorName: 'Laia Rovira', phone: '600111222', email: 'l@x.cat', typeId: 'whole_blood', pointCode: CAMPAIGNS[0].code, start: new Date().toISOString(), status: 'completed' },
+    { id: 'CITA-2026-3', donorId: 'BST-2', donorName: 'Pol', phone: '', email: '', typeId: 'platelets', pointCode: 'CODI-DESCONEGUT', start: new Date().toISOString(), status: 'no_show' },
+  ]
+  const b = appointmentsBundle(appts, { pointOf: pointByCode })
+  valid(b)
+  refsResolve(b)
+  assert.equal(types(b).filter((t) => t === 'Patient').length, 2)
+  assert.equal(types(b).filter((t) => t === 'Appointment').length, 3)
 })

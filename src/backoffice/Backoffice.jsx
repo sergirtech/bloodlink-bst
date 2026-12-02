@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Icon from '../components/Icon.jsx'
 import { Chip, Stars } from '../components/ui.jsx'
 import JsonViewer from '../components/JsonViewer.jsx'
-import { CENTERS, DONATION_TYPES, ZONES, RATING_FIELDS } from '../data.js'
+import { CENTERS, DONATION_TYPES, ZONES, RATING_FIELDS, normalizeZone, pointByCode } from '../data.js'
 import { DEMO_AUTH, isDueToday, staffApi as api } from '../lib/db.js'
-import { donationHistoryRecord } from '../lib/bstRecord.js'
+import { appointmentsBundle, bundleSummary, donationsBundle } from '../lib/fhir.js'
 import { fmtDateTime, fmtDate, timeAgo } from '../lib/dates.js'
 import Scanner from './Scanner.jsx'
 
@@ -93,11 +93,11 @@ function BackofficeApp({ staff, email, demo }) {
   useEffect(() => { load(); return api.subscribe(load) }, [load])
 
   // Filtre per zona geogràfica aplicat a totes les seccions
-  const inZone = (code) => zone === 'all' || CENTER[code]?.zone === zone
+  const inZone = (code) => zone === 'all' || normalizeZone(CENTER[code]?.zone) === zone
   const f = useMemo(() => ({
     appointments: data.appointments.filter((a) => inZone(a.pointCode)),
     donations: data.donations.filter((d) => inZone(d.center)),
-    posts: data.posts.filter((p) => zone === 'all' || p.zone === zone),
+    posts: data.posts.filter((p) => zone === 'all' || normalizeZone(p.zone) === zone),
   }), [data, zone]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const pending = data.appointments.filter((a) => a.status === 'scheduled' || a.status === 'checked_in').length
@@ -220,6 +220,9 @@ function Appointments({ f, notify, reload }) {
   const [busy, setBusy] = useState(null)
   const [json, setJson] = useState(null)
   const rows = f.appointments.filter((a) => status === 'all' || a.status === status)
+  const minutesOf = (t) => TYPE[t]?.minutes || 30
+  const fhirOf = (list) => appointmentsBundle(list, { pointOf: pointByCode, minutesOf })
+  const all = useMemo(() => fhirOf(rows), [rows]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = async (a, fn, msg) => {
     setBusy(a.id)
@@ -261,14 +264,18 @@ function Appointments({ f, notify, reload }) {
           </tbody>
         </table>
       )}
-      {json && json.record && <JsonViewer data={json.record} filename={`${json.id}.json`} notify={notify} title={`Registre ${json.id}`} collapsedLines={20} />}
+      {json && <JsonViewer data={fhirOf([json])} filename={`${json.id}.fhir.json`} notify={notify} title={`Cita ${json.id} (FHIR R4)`} collapsedLines={20} />}
+      {!json && rows.length > 0 && (
+        <JsonViewer data={all} filename={`bst-cites-${new Date().toISOString().slice(0, 10)}.fhir.json`} notify={notify}
+          title={`Exportació FHIR R4 · ${bundleSummary(all)}`} collapsedLines={12} />
+      )}
     </section>
   )
 }
 
 /* ───────── Donacions ───────── */
 function Donations({ f, notify }) {
-  const record = useMemo(() => donationHistoryRecord(f.donations), [f.donations])
+  const record = useMemo(() => donationsBundle(f.donations, { pointOf: pointByCode }), [f.donations])
   return (
     <div className="bo-cols">
       <section className="bo-card grow">
@@ -294,9 +301,9 @@ function Donations({ f, notify }) {
       <section className="side">
         <div className="bo-card">
           <h2>Exportació per als sistemes del BST</h2>
-          <p className="small muted">Fitxer JSON en format «donation_history» v1.0, validat amb l'esquema documentat. Es pot importar o consultar per API.</p>
+          <p className="small muted">Estàndard <b>HL7 FHIR R4</b>: Bundle «transaction» ({bundleSummary(record)}) amb codis SNOMED CT, LOINC i UCUM. Es pot enviar directament a qualsevol servidor FHIR (POST a l'arrel) sense duplicar registres.</p>
         </div>
-        <JsonViewer data={record} filename={`bst-donacions-${new Date().toISOString().slice(0, 10)}.json`} notify={notify} title="donation_history.json" collapsedLines={18} />
+        <JsonViewer data={record} filename={`bst-donacions-${new Date().toISOString().slice(0, 10)}.fhir.json`} notify={notify} title="Donacions (FHIR R4)" collapsedLines={18} />
       </section>
     </div>
   )
@@ -305,8 +312,10 @@ function Donations({ f, notify }) {
 /* ───────── Valoracions ───────── */
 function Ratings({ f }) {
   const rated = f.posts.filter((p) => p.ratings)
-  const byCenter = CENTERS.map((c) => {
-    const ps = rated.filter((p) => p.centerCode === c.code)
+  const codes = [...new Set(rated.map((p) => p.centerCode).filter(Boolean))]
+  const byCenter = codes.map((code) => {
+    const ps = rated.filter((p) => p.centerCode === code)
+    const c = CENTER[code] || { code, name: ps[0].place || code, zone: ps[0].zone }
     return { c, n: ps.length, ...Object.fromEntries(RATING_FIELDS.map((r) => [r.key, avg(ps.map((p) => p.ratings[r.key]))])) }
   }).filter((r) => r.n > 0).sort((a, b) => a.time - b.time)
   const global = Object.fromEntries(RATING_FIELDS.map((r) => [r.key, avg(rated.map((p) => p.ratings[r.key]))]))
@@ -335,7 +344,7 @@ function Ratings({ f }) {
               <tbody>
                 {byCenter.map((r) => (
                   <tr key={r.c.code}>
-                    <td><b>{r.c.name}</b><span className="sub">{r.c.zone}</span></td>
+                    <td><b>{r.c.name}</b><span className="sub">{normalizeZone(r.c.zone)}</span></td>
                     <td>{r.n}</td>
                     {RATING_FIELDS.map((f2) => (
                       <td key={f2.key}><span className={`score ${r[f2.key] < 3 ? 'bad' : r[f2.key] >= 4.5 ? 'good' : ''}`}>{r[f2.key].toFixed(1)}</span> <Stars value={Math.round(r[f2.key])} size={11} /></td>

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import Icon from '../components/Icon.jsx'
 import QRCode from '../components/QRCode.jsx'
 import { Button, Card, Chip } from '../components/ui.jsx'
-import { CENTERS, DONATION_TYPES } from '../data.js'
+import { DONATION_TYPES, pointByCode } from '../data.js'
 import { qrPayload } from '../lib/db.js'
 import { bloodLabel, levelInfo, nextEligibleDate } from '../lib/donor.js'
 import { fmtDate, fmtDateTime } from '../lib/dates.js'
@@ -11,7 +11,7 @@ export default function Home({ state, donor, go }) {
   const [showJson, setShowJson] = useState(false)
   const appt = state.appointment
   const active = appt && ['scheduled', 'checked_in'].includes(appt.status)
-  const point = active && CENTERS.find((p) => p.code === appt.pointCode)
+  const point = active && pointByCode(appt.pointCode)
   const type = active && DONATION_TYPES.find((t) => t.id === appt.typeId)
   const blood = bloodLabel(donor.bloodGroup)
   const { level } = levelInfo(state.donations)

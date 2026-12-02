@@ -271,7 +271,7 @@ function makeApi(storageKey, detectSessionInUrl) {
         .in('status', ['scheduled', 'checked_in']))
       if (taken.length >= 2) throw new Error('Aquesta franja s\'acaba d\'omplir. Tria\'n una altra.')
       const id = `CITA-${start.getFullYear()}-${rand(6)}`
-      const rec = { ...record, appointment: { ...record.appointment, appointment_id: id } }
+      const rec = JSON.parse(JSON.stringify(record).replaceAll('PENDING-ID', id))
       return apptFromRow(check(await sb.from('appointments').insert({
         id, donor_id: donor.id, donor_name: contact.name, phone: contact.phone, email: contact.email,
         donation_type: typeId, center_code: pointCode, scheduled_start: start.toISOString(), status: 'scheduled', record: rec,

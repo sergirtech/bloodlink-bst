@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import Icon from '../components/Icon.jsx'
 import { Button, Card, Chip, Stars } from '../components/ui.jsx'
-import { ZONES, RATING_FIELDS, CENTERS } from '../data.js'
+import { CAMPAIGNS, HOSPITALS, RATING_FIELDS, normalizeZone, pointByCode } from '../data.js'
+import { isoDay } from '../lib/schedule.js'
 import { timeAgo } from '../lib/dates.js'
 
 const EMPTY = { time: 0, satisfaction: 0, again: 0 }
@@ -24,20 +25,29 @@ function RatingRows({ ratings, onChange, size = 16 }) {
 }
 
 export default function Community({ state, donor, api, update, notify }) {
-  const myZone = donor.zone || ZONES[0]
+  const myZone = normalizeZone(donor.zone) || normalizeZone(pointByCode(donor.referenceCenterCode)?.zone) || 'Barcelonès'
   const [text, setText] = useState('')
   const [rate, setRate] = useState(true)
   const [ratings, setRatings] = useState(EMPTY)
   const [zone, setZone] = useState('mine')
   const [order, setOrder] = useState('new')
   const [showFilters, setShowFilters] = useState(true)
-  const [center, setCenter] = useState(donor.referenceCenterCode || 'BST-MOB-UPC')
+  // On ha donat: el punt de la seva última donació, o el centre de referència
+  const places = useMemo(() => {
+    const today = isoDay(new Date())
+    const recent = CAMPAIGNS.filter((c) => c.date <= today).sort((a, b) => b.date.localeCompare(a.date))
+    return [...HOSPITALS, ...recent]
+  }, [])
+  const lastCenter = state.donations[0]?.center
+  const [center, setCenter] = useState(places.some((p) => p.code === lastCenter) ? lastCenter : donor.referenceCenterCode || 'BST-HCB')
   const [saving, setSaving] = useState(false)
 
   const posts = useMemo(() => {
-    const filtered = state.posts.filter((p) => zone === 'all' || (zone === 'mine' ? p.zone === myZone : p.zone === zone))
+    const filtered = state.posts.filter((p) => zone === 'all' || normalizeZone(p.zone) === (zone === 'mine' ? myZone : zone))
     return filtered.sort((a, b) => (order === 'new' ? a.minutesAgo - b.minutesAgo : b.minutesAgo - a.minutesAgo))
   }, [state.posts, zone, order, myZone])
+
+  const zonesWithPosts = useMemo(() => [...new Set(state.posts.map((p) => normalizeZone(p.zone)).filter(Boolean))].sort(), [state.posts])
 
   // Mitjana de valoracions dels missatges visibles: dada útil també per al BST
   const rated = posts.filter((p) => p.ratings)
@@ -46,7 +56,7 @@ export default function Community({ state, donor, api, update, notify }) {
   const complete = !rate || Object.values(ratings).every((v) => v > 0)
   const publish = async () => {
     if (!text.trim() || !complete) return
-    const c = rate ? CENTERS.find((x) => x.code === center) : null
+    const c = rate ? pointByCode(center) : null
     setSaving(true)
     try {
       const post = await api.addPost({ author: donor.fullName,
@@ -96,7 +106,7 @@ export default function Community({ state, donor, api, update, notify }) {
             <label className="center-select">
               <span className="rating-label">On has donat?</span>
               <select value={center} onChange={(e) => setCenter(e.target.value)}>
-                {CENTERS.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+                {places.map((c) => <option key={c.code} value={c.code}>{c.name}{c.date ? ` (${c.date.split('-').reverse().join('/')})` : ''}</option>)}
               </select>
             </label>
           )}
@@ -121,7 +131,7 @@ export default function Community({ state, donor, api, update, notify }) {
           <div className="chips">
             <Chip tone="pill" active={zone === 'mine'} onClick={() => setZone('mine')}>La meva zona</Chip>
             <Chip tone="pill" active={zone === 'all'} onClick={() => setZone('all')}>Totes les zones</Chip>
-            {ZONES.slice(1).map((z) => <Chip key={z} tone="pill" active={zone === z} onClick={() => setZone(z)}>{z}</Chip>)}
+            {zonesWithPosts.filter((z) => z !== myZone).map((z) => <Chip key={z} tone="pill" active={zone === z} onClick={() => setZone(z)}>{z}</Chip>)}
           </div>
           <span className="kicker row gap6"><Icon name="clock" size={13} color="#B70011" /> Ordre per data</span>
           <div className="chips">
